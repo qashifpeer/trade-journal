@@ -1,105 +1,218 @@
-// sanity/schemas/savedTrade.ts
+import { defineField, defineType } from 'sanity'
 
-import {
-  defineArrayMember,
-  defineField,
-  defineType,
-} from "sanity";
-
-export const savedTrade = defineType({
-  name: "savedTrade",
-  title: "Saved Trade",
-  type: "document",
-
+export const savedTradeType = defineType({
+  name: 'saved-trade',
+  title: 'Saved Trade',
+  type: 'document',
   fields: [
+    // 1. Core Execution & Strategy Link
     defineField({
-      name: "date",
-      title: "Date",
-      type: "date",
-      validation: (Rule) => Rule.required(),
+      name: 'account_type',
+      title: 'Account Type',
+      type: 'string',
+      options: {
+        list: [
+          { title: 'Real Money (Live)', value: 'real' },
+          { title: 'Paper Trading (Demo)', value: 'paper' },
+        ],
+        layout: 'radio',
+      },
+      initialValue: 'real',
+      validation: (rule) => rule.required(),
+    }),
+    defineField({
+      name: 'strategy',
+      title: 'Strategy',
+      type: 'reference',
+      to: [{ type: 'strategy' }],
+      description: 'Playbook strategy used for this trade',
+      validation: (rule) => rule.required(),
+    }),
+    defineField({
+      name: 'symbol',
+      title: 'Symbol / Pair',
+      type: 'string',
+      description: 'e.g., XAUUSD, BTCUSDT, NAS100, EURUSD',
+      validation: (rule) => rule.required().uppercase(),
+    }),
+    defineField({
+      name: 'direction',
+      title: 'Direction',
+      type: 'string',
+      options: {
+        list: [
+          { title: 'Long (Buy)', value: 'long' },
+          { title: 'Short (Sell)', value: 'short' },
+        ],
+        layout: 'radio',
+      },
+      initialValue: 'long',
+      validation: (rule) => rule.required(),
+    }),
+    defineField({
+      name: 'session',
+      title: 'Trading Session',
+      type: 'string',
+      options: {
+        list: [
+          { title: 'Asian', value: 'asian' },
+          { title: 'London', value: 'london' },
+          { title: 'New York', value: 'new-york' },
+          { title: 'London / NY Overlap', value: 'overlap' },
+          { title: 'Nifty Morning', value: 'nifty-9-12' },
+          { title: 'Nifty Evening', value: 'nifty-12-3' },
+        ],
+      },
+    }),
+    defineField({
+      name: 'status',
+      title: 'Trade Status',
+      type: 'string',
+      options: {
+        list: [
+          { title: 'Open', value: 'open' },
+          { title: 'Closed', value: 'closed' },
+          { title: 'Breakeven', value: 'breakeven' },
+        ],
+        layout: 'radio',
+      },
+      initialValue: 'closed',
+      validation: (rule) => rule.required(),
     }),
 
+    // 2. Timing
     defineField({
-      name: "trade",
-      title: "Trade / Contract Name",
-      type: "string",
-      validation: (Rule) =>
-        Rule.required()
-          .min(1)
-          .error("Trade or contract name is required"),
+      name: 'entry_time',
+      title: 'Entry Date & Time',
+      type: 'datetime',
+      initialValue: () => new Date().toISOString(),
+      validation: (rule) => rule.required(),
+    }),
+    defineField({
+      name: 'exit_time',
+      title: 'Exit Date & Time',
+      type: 'datetime',
     }),
 
+    // 3. Price, Risk & Position Sizing
+   
     defineField({
-      name: "outcome",
-      title: "Outcome",
-      type: "number",
-      validation: (Rule) => Rule.required(),
+      name: 'stop_loss',
+      title: 'Stop Loss',
+      type: 'number',
+      validation: (rule) => rule.required().positive(),
+    }),
+    defineField({
+      name: 'take_profit',
+      title: 'Take Profit',
+      type: 'number',
+      validation: (rule) => rule.positive(),
+    }),
+    defineField({
+      name: 'lot_size',
+      title: 'Position / Lot Size',
+      type: 'number',
+      description: 'Lots, contracts, or units traded (e.g., 0.10)',
+      validation: (rule) => rule.required().positive(),
     }),
 
+    // 4. Performance Results
     defineField({
-      name: "charges",
-      title: "Charges",
-      type: "number",
-      initialValue: 0,
-      validation: (Rule) =>
-        Rule.required().min(0).error("Charges cannot be negative"),
+      name: 'net_pnl',
+      title: 'Net P&L (₹)',
+      type: 'number',
+      description: 'Final profit or loss after commissions/swaps (use negative for losses)',
+    }),
+    defineField({
+      name: 'r_multiple',
+      title: 'R-Multiple',
+      type: 'number',
+      description: 'Reward-to-risk realized (e.g., 2.5 for +2.5R, -1 for -1R)',
+    }),
+    defineField({
+      name: 'outcome',
+      title: 'Outcome',
+      type: 'string',
+      options: {
+        list: [
+          { title: 'Win', value: 'win' },
+          { title: 'Loss', value: 'loss' },
+          { title: 'Breakeven', value: 'breakeven' },
+          { title: 'Running', value: 'running' },
+        ],
+        layout: 'radio',
+      },
+      initialValue: 'win',
     }),
 
-    defineField({
-      name: "netPnl",
-      title: "Net P&L",
-      type: "number",
-      readOnly: true,
+    // 5. Journal Review & Psychology
+   defineField({
+      name: 'setup_grade',
+      title: 'Setup Grade / Feel',
+      type: 'string',
+      options: {
+        list: [
+          { title: 'Satisfying', value: 'satisfying' },
+          { title: 'Okay', value: 'okay' },
+          { title: 'Not Satisfying', value: 'not-satisfying' },
+          { title: 'Frustrated', value: 'frustrated' },
+        ],
+        layout: 'radio',
+      },
+      initialValue: 'satisfying',
     }),
     defineField({
-      name: "riskTaken",
-      title: "Risk Taken",
-      type: "number",
-      validation: (Rule) => Rule.min(0),
+      name: 'mistakes',
+      title: 'Execution Mistakes',
+      type: 'array',
+      of: [{ type: 'string' }],
+      options: {
+        list: [
+          { title: 'None (Followed Plan)', value: 'none' },
+          { title: 'FOMO Entry', value: 'fomo' },
+          { title: 'Moved Stop Loss', value: 'moved-sl' },
+          { title: 'Early Exit', value: 'early-exit' },
+          { title: 'Over-leveraged', value: 'over-leveraged' },
+          { title: 'Revenge Trade', value: 'revenge-trade' },
+          { title: 'Over Trading', value: 'over-trading' },
+        ],
+      },
     }),
-
     defineField({
-      name: "tags",
-      title: "Tags",
-      type: "array",
-      of: [
-        defineArrayMember({
-          type: "reference",
-          to: [{ type: "tag" }],
-        }),
-      ],
+      name: 'chart_screenshot',
+      title: 'Chart Screenshot',
+      type: 'image',
+      options: {
+        hotspot: true,
+      },
     }),
-
     defineField({
-      name: "notes",
-      title: "Trade Notes",
-      type: "text",
-      rows: 6,
-    }),
-
-    defineField({
-      name: "createdAt",
-      title: "Created At",
-      type: "datetime",
-      readOnly: true,
+      name: 'notes',
+      title: 'Trade Notes & Reflections',
+      type: 'text',
+      rows: 4,
+      description: 'Pre-trade thesis, execution emotions, and lessons learned.',
     }),
   ],
 
   preview: {
     select: {
-      title: "trade",
-      date: "date",
-      outcome: "outcome",
-      netPnl: "netPnl",
+      symbol: 'symbol',
+      direction: 'direction',
+      pnl: 'net_pnl',
+      strategyName: 'strategy.strategy_name',
+      media: 'chart_screenshot',
     },
-
-    prepare({ title, date, outcome, netPnl }) {
+    prepare({ symbol, direction, pnl, strategyName, media }) {
+      const formattedPnl =
+        typeof pnl === 'number'
+          ? `${pnl >= 0 ? '+' : ''}₹${pnl.toFixed(2)}`
+          : 'Open'
       return {
-        title: title || "Unnamed trade",
-        subtitle: `${date || "No date"} | Outcome: ${
-          outcome ?? 0
-        } | Net P&L: ${netPnl ?? 0}`,
-      };
+        title: `${symbol || 'TRADE'} • ${direction?.toUpperCase() || ''} (${formattedPnl})`,
+        subtitle: strategyName ? `Strategy: ${strategyName}` : 'No Strategy Linked',
+        media,
+      }
     },
   },
-});
+})

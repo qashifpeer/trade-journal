@@ -1,0 +1,128 @@
+'use server'
+
+import { revalidatePath } from 'next/cache'
+import { writeClient } from '@/src//sanity/lib/client'
+
+export type SaveTradeActionState = {
+  success: boolean
+  message: string
+}
+
+function parseCustomDateTime(value: string): string | undefined {
+  if (!value) return undefined
+
+  // Matches DD-MM-YYYY HH:mm (or DD-MM-YYY HH:mm)
+  const match = value.trim().match(/^(\d{2})-(\d{2})-(\d{3,4})(?:\s+(\d{2}):(\d{2}))?$/)
+  if (match) {
+    const [, dd, mm, rawYear, hh = '00', min = '00'] = match
+    const yyyy = rawYear.length === 3 ? `2${rawYear}` : rawYear
+    const parsed = new Date(`${yyyy}-${mm}-${dd}T${hh}:${min}:00`)
+    if (!isNaN(parsed.getTime())) {
+      return parsed.toISOString()
+    }
+  }
+
+  const fallback = new Date(value)
+  return !isNaN(fallback.getTime()) ? fallback.toISOString() : undefined
+}
+
+export async function createTradeAction(
+  _prevState: SaveTradeActionState,
+  formData: FormData
+): Promise<SaveTradeActionState> {
+  try {
+    const strategyId = formData.get('strategy_id')?.toString().trim() || ''
+    const accountType = formData.get('account_type')?.toString().trim() || 'real'
+    const symbol = formData.get('symbol')?.toString().trim().toUpperCase() || ''
+    const direction = formData.get('direction')?.toString().trim() || 'long'
+    const session = formData.get('session')?.toString().trim() || ''
+    const status = formData.get('status')?.toString().trim() || 'closed'
+
+    const entryTimeRaw = formData.get('entry_time')?.toString().trim() || ''
+    const exitTimeRaw = formData.get('exit_time')?.toString().trim() || ''
+
+    const stopLoss = Number(formData.get('stop_loss'))
+    const takeProfitRaw = formData.get('take_profit')?.toString().trim()
+    const lotSize = Number(formData.get('lot_size'))
+
+    const netPnlRaw = formData.get('net_pnl')?.toString().trim()
+    const rMultipleRaw = formData.get('r_multiple')?.toString().trim()
+    const outcome = formData.get('outcome')?.toString().trim() || 'win'
+
+    const setupGrade = formData.get('setup_grade')?.toString().trim() || ''
+    const mistakes = formData.getAll('mistakes').map((m) => m.toString())
+    const notes = formData.get('notes')?.toString().trim() || ''
+
+    if (!strategyId || !symbol || !stopLoss || !lotSize) {
+      return {
+        success: false,
+        message: 'Strategy, Symbol, Stop Loss, and Lot Size are required.',
+      }
+    }
+
+    const parsedEntryTime = parseCustomDateTime(entryTimeRaw) || new Date().toISOString()
+    const parsedExitTime = parseCustomDateTime(exitTimeRaw)
+
+    // Handle optional chart screenshot upload to Sanity Assets
+    let imageAssetRef:
+      | { _type: 'image'; asset: { _type: 'reference'; _ref: string } }
+      | undefined
+    const screenshotFile = formData.get('chart_screenshot') as File | null
+
+    if (screenshotFile && screenshotFile.size > 0) {
+      const arrayBuffer = await screenshotFile.arrayBuffer()
+      const buffer = Buffer.from(arrayBuffer)
+      const uploadedAsset = await writeClient.assets.upload('image', buffer, {
+        filename: screenshotFile.name || `${symbol}-${Date.now()}.png`,
+        contentType: screenshotFile.type || 'image/png',
+      })
+      imageAssetRef = {
+        _type: 'image',
+        asset: {
+          _type: 'reference',
+          _ref: uploadedAsset._id,
+        },
+      }
+    }
+
+    await writeClient.create({
+      _type: 'saved-trade',
+      strategy: {
+        _type: 'reference',
+        _ref: strategyId,
+      },
+      account_type: accountType,
+      symbol,
+      direction,
+      ...(session ? { session } : {}),
+      status,
+      entry_time: parsedEntryTime,
+      ...(parsedExitTime ? { exit_time: parsedExitTime } : {}),
+      stop_loss: stopLoss,
+      ...(takeProfitRaw ? { take_profit: Number(takeProfitRaw) } : {}),
+      lot_size: lotSize,
+      ...(netPnlRaw !== undefined && netPnlRaw !== '' ? { net_pnl: Number(netPnlRaw) } : {}),
+      ...(rMultipleRaw !== undefined && rMultipleRaw !== ''
+        ? { r_multiple: Number(rMultipleRaw) }
+        : {}),
+      outcome,
+      ...(setupGrade ? { setup_grade: setupGrade } : {}),
+      ...(mistakes.length > 0 ? { mistakes } : {}),
+      ...(imageAssetRef ? { chart_screenshot: imageAssetRef } : {}),
+      ...(notes ? { notes } : {}),
+    })
+
+    revalidatePath('/save-trade')
+
+    return {
+      success: true,
+      message: `${accountType === 'paper' ? '[PAPER]' : '[LIVE]'} ${symbol} ${direction.toUpperCase()} logged to journal.`,
+    }
+  } catch (error) {
+    console.error('Sanity Create Trade Error:', error)
+    return {
+      success: false,
+      message: 'Failed to save trade to Sanity.',
+    }
+  }
+}
