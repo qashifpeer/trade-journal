@@ -5,8 +5,8 @@ import { usePathname } from 'next/navigation'
 import { useState } from 'react'
 
 const navItems = [
-  { label: 'Dashboard', href: '/dashboard' },
-  { label: 'My Trades', href: '/trade-list' },
+  { label: 'Dashboard', href: '/' },
+  { label: 'All Trades', href: '/all-trades' },
   { label: 'Save Trade', href: '/save-trade' },
 
 ]
