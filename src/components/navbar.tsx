@@ -6,10 +6,10 @@ import { useState } from 'react'
 
 const navItems = [
   { label: 'Dashboard', href: '/' },
-  { label: 'All Trades', href: '/all-trades' },
   { label: 'Save Trade', href: '/save-trade' },
-  { label: 'Add Strategy', href: '/strategy' },
-
+  { label: 'Open Trades', href: '/open-trades' },
+  { label: 'All Trades', href: '/all-trades' },
+  { label: 'Strategies', href: '/strategy' },
 ]
 
 export default function Navbar() {
