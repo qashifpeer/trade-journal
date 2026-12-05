@@ -14,10 +14,12 @@ export default async function SaveTradePage() {
   )
 
   return (
-    <main className="min-h-screen bg-[#06080d] text-slate-100 pb-28 sm:pb-12 pt-5 sm:pt-10 px-3.5 sm:px-6 relative overflow-x-hidden">
-      {/* Ambient Neon Glows */}
-      <div className="pointer-events-none fixed -top-28 -left-24 h-80 w-80 rounded-full bg-cyan-500/15 blur-[110px]" />
-      <div className="pointer-events-none fixed top-1/2 -right-28 h-80 w-80 rounded-full bg-fuchsia-500/12 blur-[120px]" />
+    <main className="min-h-screen bg-[#06080d] text-slate-100 pb-28 sm:pb-12 pt-5 sm:pt-10 px-3.5 sm:px-6 relative">
+      {/* Dedicated clipped wrapper for Ambient Neon Glows so <main> stays unclipped */}
+      <div className="pointer-events-none fixed inset-0 overflow-hidden">
+        <div className="absolute -top-28 -left-24 h-80 w-80 rounded-full bg-cyan-500/15 blur-[110px]" />
+        <div className="absolute top-1/2 -right-28 h-80 w-80 rounded-full bg-fuchsia-500/12 blur-[120px]" />
+      </div>
 
       <div className="mx-auto w-full max-w-2xl relative z-10">
         {/* Compact Top Bar */}

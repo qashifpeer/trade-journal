@@ -1,7 +1,7 @@
 "use client";
 
-import { useActionState, useState } from "react";
-import { createTradeAction, type SaveTradeActionState } from "./actions";
+import React, { useRef, useState } from "react";
+import { saveTradeDirectAction } from "./actions";
 
 export type StrategyOption = {
   _id: string;
@@ -11,17 +11,11 @@ export type StrategyOption = {
 
 type SetupGrade = "satisfying" | "okay" | "not-satisfying" | "frustrated";
 
-const initialState: SaveTradeActionState = {
-  success: false,
-  message: "",
-};
-
-const QUICK_SYMBOLS = [
+const QUICK_SYMBOLS: string[] = [
   "XAUUSD",
   "BTCUSDT",
   "NAS100",
   "NIFTY",
-  ,
   "BANKNIFTY",
   "SENSEX",
 ];
@@ -51,6 +45,9 @@ export default function SaveTradeForm({
 }: {
   strategies: StrategyOption[];
 }) {
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
   const [accountType, setAccountType] = useState<"real" | "paper">("real");
   const [strategyId, setStrategyId] = useState(strategies[0]?._id || "");
   const [symbol, setSymbol] = useState("XAUUSD");
@@ -77,8 +74,11 @@ export default function SaveTradeForm({
   const [selectedMistakes, setSelectedMistakes] = useState<string[]>(["none"]);
   const [fileName, setFileName] = useState("");
   const [notes, setNotes] = useState("");
-  const [formKey, setFormKey] = useState(0);
-  const [dismissed, setDismissed] = useState(false);
+
+  const [statusMsg, setStatusMsg] = useState<{
+    success: boolean;
+    text: string;
+  } | null>(null);
 
   const toggleMistake = (value: string) => {
     if (value === "none") {
@@ -93,11 +93,66 @@ export default function SaveTradeForm({
     });
   };
 
-  const [state, formAction, isPending] = useActionState(
-    async (prevState: SaveTradeActionState, formData: FormData) => {
-      setDismissed(false);
-      const result = await createTradeAction(prevState, formData);
-      if (result.success) {
+  const handleSave = async () => {
+    if (isSubmitting) return;
+
+    if (!strategyId) {
+      setStatusMsg({ success: false, text: "Please select a Playbook Strategy." });
+      return;
+    }
+    if (!symbol.trim()) {
+      setStatusMsg({ success: false, text: "Please enter a Symbol / Pair." });
+      return;
+    }
+    if (!stopLoss || Number(stopLoss) <= 0) {
+      setStatusMsg({ success: false, text: "Please enter a valid Stop Loss." });
+      return;
+    }
+    if (!lotSize || Number(lotSize) <= 0) {
+      setStatusMsg({ success: false, text: "Please enter a valid Lot Size." });
+      return;
+    }
+
+    setIsSubmitting(true);
+    setStatusMsg({ success: true, text: "Saving trade to Sanity..." });
+
+    try {
+      let screenshotFd: FormData | undefined;
+      const file = fileInputRef.current?.files?.[0];
+      if (file && file.size > 0) {
+        screenshotFd = new FormData();
+        screenshotFd.append("chart_screenshot", file);
+      }
+
+      const result = await saveTradeDirectAction(
+        {
+          strategy_id: strategyId,
+          account_type: accountType,
+          symbol: symbol.trim().toUpperCase(),
+          direction,
+          session,
+          status,
+          entry_time: entryTime,
+          exit_time: exitTime,
+          stop_loss: Number(stopLoss),
+          ...(takeProfit !== "" ? { take_profit: Number(takeProfit) } : {}),
+          lot_size: Number(lotSize),
+          ...(netPnl !== "" ? { net_pnl: Number(netPnl) } : {}),
+          ...(rMultiple !== "" ? { r_multiple: Number(rMultiple) } : {}),
+          outcome,
+          setup_grade: setupGrade,
+          mistakes: selectedMistakes,
+          notes: notes.trim(),
+        },
+        screenshotFd,
+      );
+
+      setStatusMsg({
+        success: Boolean(result?.success),
+        text: result?.message || "Trade saved.",
+      });
+
+      if (result?.success) {
         const currentNow = getFormattedDateTimeNow();
         setStopLoss("");
         setTakeProfit("");
@@ -109,55 +164,27 @@ export default function SaveTradeForm({
         setSelectedMistakes(["none"]);
         setFileName("");
         setNotes("");
-        setFormKey((k) => k + 1);
+        if (fileInputRef.current) {
+          fileInputRef.current.value = "";
+        }
       }
-      return result;
-    },
-    initialState,
-  );
+    } catch (err) {
+      console.error("Save error:", err);
+      setStatusMsg({
+        success: false,
+        text: err instanceof Error ? err.message : "Error saving trade.",
+      });
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
 
   return (
-    <form key={formKey} action={formAction} className="space-y-4 sm:space-y-5">
-      {/* Fixed Over-The-Top Neon Toast Banner */}
-      {state.message && !dismissed && (
-        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-lg animate-in fade-in slide-in-from-top-3 duration-200">
-          <div
-            role="status"
-            aria-live="polite"
-            className={`flex items-center justify-between gap-3 rounded-2xl border px-4 py-3.5 text-sm font-semibold backdrop-blur-xl ${
-              state.success
-                ? "border-emerald-400/70 bg-[#071a14]/95 text-emerald-300 shadow-[0_0_30px_rgba(16,185,129,0.4)]"
-                : "border-rose-400/70 bg-[#1c0910]/95 text-rose-300 shadow-[0_0_30px_rgba(244,63,94,0.4)]"
-            }`}
-          >
-            <div className="flex items-center gap-2.5">
-              <span
-                className={`h-2.5 w-2.5 shrink-0 rounded-full ${
-                  state.success
-                    ? "bg-emerald-400 shadow-[0_0_10px_#34d399]"
-                    : "bg-rose-400 shadow-[0_0_10px_#fb7185]"
-                }`}
-              />
-              <span>{state.message}</span>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setDismissed(true)}
-              aria-label="Dismiss notification"
-              className="shrink-0 rounded-lg px-2 py-1 font-mono text-xs opacity-75 hover:opacity-100 cursor-pointer"
-            >
-              ✕
-            </button>
-          </div>
-        </div>
-      )}
-
+    <div className="space-y-4 sm:space-y-5">
       {/* CARD 1: Account Mode & Playbook Strategy */}
       <section className="rounded-2xl border border-cyan-500/25 bg-[#0c1019]/90 backdrop-blur-xl p-4 sm:p-6 space-y-4 shadow-[0_0_30px_rgba(6,182,212,0.08)]">
         {/* Real Money vs Paper Trading Toggle */}
         <div>
-          <input type="hidden" name="account_type" value={accountType} />
           <label className="block text-[11px] font-mono uppercase tracking-wider text-slate-400 mb-2">
             Execution Mode
           </label>
@@ -212,8 +239,6 @@ export default function SaveTradeForm({
           </label>
           <select
             id="strategy_id"
-            name="strategy_id"
-            required
             value={strategyId}
             onChange={(e) => setStrategyId(e.target.value)}
             className="min-h-[48px] w-full rounded-xl border border-slate-700/80 bg-[#080b11] px-3.5 py-3 text-sm text-slate-100 outline-none focus:border-cyan-400 focus:shadow-[0_0_15px_rgba(6,182,212,0.2)]"
@@ -239,37 +264,32 @@ export default function SaveTradeForm({
           </label>
           <input
             id="symbol"
-            name="symbol"
             type="text"
-            required
             value={symbol}
             onChange={(e) => setSymbol(e.target.value.toUpperCase())}
             placeholder="XAUUSD"
             className="min-h-[48px] w-full rounded-xl border border-slate-700/80 bg-[#080b11] px-3.5 py-2.5 font-mono text-base font-semibold uppercase text-cyan-300 placeholder-slate-600 outline-none focus:border-cyan-400 focus:shadow-[0_0_15px_rgba(6,182,212,0.2)]"
           />
           <div className="flex gap-1.5 overflow-x-auto pt-2 pb-0.5 no-scrollbar">
-            {QUICK_SYMBOLS.map((ticker) =>
-              ticker ? (
-                <button
-                  key={ticker}
-                  type="button"
-                  onClick={() => setSymbol(ticker)}
-                  className={`shrink-0 rounded-lg border px-2.5 py-1 font-mono text-xs transition cursor-pointer ${
-                    symbol === ticker
-                      ? "border-cyan-400/70 bg-cyan-500/15 text-cyan-300"
-                      : "border-slate-800 bg-[#080b11] text-slate-400 hover:text-slate-200"
-                  }`}
-                >
-                  {ticker}
-                </button>
-              ) : null,
-            )}
+            {QUICK_SYMBOLS.map((ticker) => (
+              <button
+                key={ticker}
+                type="button"
+                onClick={() => setSymbol(ticker)}
+                className={`shrink-0 rounded-lg border px-2.5 py-1 font-mono text-xs transition cursor-pointer ${
+                  symbol === ticker
+                    ? "border-cyan-400/70 bg-cyan-500/15 text-cyan-300"
+                    : "border-slate-800 bg-[#080b11] text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                {ticker}
+              </button>
+            ))}
           </div>
         </div>
 
         {/* Direction: Long vs Short */}
         <div>
-          <input type="hidden" name="direction" value={direction} />
           <label className="block text-[11px] font-mono uppercase tracking-wider text-slate-400 mb-2">
             Direction
           </label>
@@ -310,7 +330,6 @@ export default function SaveTradeForm({
             </label>
             <select
               id="session"
-              name="session"
               value={session}
               onChange={(e) => setSession(e.target.value)}
               className="min-h-[46px] w-full rounded-xl border border-slate-700/80 bg-[#080b11] px-3 py-2.5 text-sm text-slate-100 outline-none focus:border-cyan-400"
@@ -333,7 +352,6 @@ export default function SaveTradeForm({
             </label>
             <select
               id="status"
-              name="status"
               value={status}
               onChange={(e) =>
                 setStatus(e.target.value as "open" | "closed" | "breakeven")
@@ -354,7 +372,6 @@ export default function SaveTradeForm({
           02 // Risk & Timing
         </h2>
 
-        {/* Stop Loss & Take Profit */}
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label
@@ -365,11 +382,9 @@ export default function SaveTradeForm({
             </label>
             <input
               id="stop_loss"
-              name="stop_loss"
               type="number"
               step="any"
               inputMode="decimal"
-              required
               value={stopLoss}
               onChange={(e) => setStopLoss(e.target.value)}
               placeholder="2645.00"
@@ -386,7 +401,6 @@ export default function SaveTradeForm({
             </label>
             <input
               id="take_profit"
-              name="take_profit"
               type="number"
               step="any"
               inputMode="decimal"
@@ -398,7 +412,6 @@ export default function SaveTradeForm({
           </div>
         </div>
 
-        {/* Lot Size */}
         <div>
           <label
             htmlFor="lot_size"
@@ -408,11 +421,9 @@ export default function SaveTradeForm({
           </label>
           <input
             id="lot_size"
-            name="lot_size"
             type="number"
             step="any"
             inputMode="decimal"
-            required
             value={lotSize}
             onChange={(e) => setLotSize(e.target.value)}
             placeholder="0.10"
@@ -420,7 +431,6 @@ export default function SaveTradeForm({
           />
         </div>
 
-        {/* Entry & Exit Timestamps (DD-MM-YYYY HH:mm) */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <div className="flex items-center justify-between mb-1.5">
@@ -440,7 +450,6 @@ export default function SaveTradeForm({
             </div>
             <input
               id="entry_time"
-              name="entry_time"
               type="text"
               value={entryTime}
               onChange={(e) => setEntryTime(e.target.value)}
@@ -467,7 +476,6 @@ export default function SaveTradeForm({
             </div>
             <input
               id="exit_time"
-              name="exit_time"
               type="text"
               value={exitTime}
               onChange={(e) => setExitTime(e.target.value)}
@@ -484,9 +492,7 @@ export default function SaveTradeForm({
           03 // Outcome & P&L
         </h2>
 
-        {/* Outcome Pills */}
         <div>
-          <input type="hidden" name="outcome" value={outcome} />
           <div className="grid grid-cols-4 gap-2">
             {(
               [
@@ -532,7 +538,6 @@ export default function SaveTradeForm({
           </div>
         </div>
 
-        {/* Net P&L & R-Multiple */}
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label
@@ -543,7 +548,6 @@ export default function SaveTradeForm({
             </label>
             <input
               id="net_pnl"
-              name="net_pnl"
               type="number"
               step="any"
               inputMode="decimal"
@@ -563,7 +567,6 @@ export default function SaveTradeForm({
             </label>
             <input
               id="r_multiple"
-              name="r_multiple"
               type="number"
               step="any"
               inputMode="decimal"
@@ -582,9 +585,7 @@ export default function SaveTradeForm({
           04 // Psychology & Chart
         </h2>
 
-        {/* Setup Grade / Psychological Feel */}
         <div>
-          <input type="hidden" name="setup_grade" value={setupGrade} />
           <label className="block text-[11px] font-mono uppercase tracking-wider text-slate-400 mb-2">
             Setup Grade
           </label>
@@ -633,7 +634,6 @@ export default function SaveTradeForm({
           </div>
         </div>
 
-        {/* Execution Mistakes Multi-Select Chips */}
         <div>
           <label className="block text-[11px] font-mono uppercase tracking-wider text-slate-400 mb-2">
             Execution Discipline
@@ -659,12 +659,8 @@ export default function SaveTradeForm({
               );
             })}
           </div>
-          {selectedMistakes.map((val) => (
-            <input key={val} type="hidden" name="mistakes" value={val} />
-          ))}
         </div>
 
-        {/* Chart Screenshot Upload */}
         <div>
           <label
             htmlFor="chart_screenshot"
@@ -684,8 +680,8 @@ export default function SaveTradeForm({
             </span>
           </label>
           <input
+            ref={fileInputRef}
             id="chart_screenshot"
-            name="chart_screenshot"
             type="file"
             accept="image/*"
             onChange={(e) => setFileName(e.target.files?.[0]?.name || "")}
@@ -693,7 +689,6 @@ export default function SaveTradeForm({
           />
         </div>
 
-        {/* Trade Notes */}
         <div>
           <label
             htmlFor="notes"
@@ -703,7 +698,6 @@ export default function SaveTradeForm({
           </label>
           <textarea
             id="notes"
-            name="notes"
             rows={3}
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
@@ -713,18 +707,32 @@ export default function SaveTradeForm({
         </div>
       </section>
 
-      {/* Sticky Bottom Submit Bar on Mobile / Inline on Desktop */}
-      <div className="fixed bottom-0 left-0 right-0 z-30 border-t border-cyan-500/20 bg-[#06080d]/90 backdrop-blur-xl p-3.5 sm:static sm:border-0 sm:bg-transparent sm:p-0">
+      {/* Submit Bar with Simple Status Message Above Button */}
+      <div className="fixed bottom-0 left-0 right-0 z-30 border-t border-cyan-500/20 bg-[#06080d]/95 backdrop-blur-xl p-3.5 sm:static sm:border-0 sm:bg-transparent sm:p-0 space-y-2.5">
+        {statusMsg && (
+          <div
+            role="status"
+            className={`rounded-xl border px-4 py-2.5 text-center text-xs font-semibold ${
+              statusMsg.success
+                ? "border-emerald-400 bg-emerald-500/20 text-emerald-200"
+                : "border-rose-400 bg-rose-500/20 text-rose-200"
+            }`}
+          >
+            {statusMsg.text}
+          </div>
+        )}
+
         <button
-          type="submit"
-          disabled={isPending || strategies.length === 0}
+          type="button"
+          onClick={handleSave}
+          disabled={isSubmitting || strategies.length === 0}
           className="min-h-[50px] w-full rounded-xl bg-gradient-to-r from-cyan-400 via-sky-500 to-fuchsia-500 px-6 py-3.5 text-sm font-bold uppercase tracking-wider text-slate-950 shadow-[0_0_25px_rgba(6,182,212,0.45)] transition hover:brightness-110 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
         >
-          {isPending
+          {isSubmitting
             ? "Saving Trade..."
             : `Save ${accountType === "paper" ? "Paper" : "Live"} Trade`}
         </button>
       </div>
-    </form>
+    </div>
   );
 }

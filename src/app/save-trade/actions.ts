@@ -1,17 +1,35 @@
 'use server'
 
-import { revalidatePath } from 'next/cache'
-import { writeClient } from '@/src//sanity/lib/client'
+import { writeClient } from '@/src/sanity/lib/client'
 
 export type SaveTradeActionState = {
   success: boolean
   message: string
 }
 
+export type SaveTradePayload = {
+  strategy_id: string
+  account_type: 'real' | 'paper'
+  symbol: string
+  direction: 'long' | 'short'
+  session: string
+  status: 'open' | 'closed' | 'breakeven'
+  entry_time: string
+  exit_time: string
+  stop_loss: number
+  take_profit?: number
+  lot_size: number
+  net_pnl?: number
+  r_multiple?: number
+  outcome: 'win' | 'loss' | 'breakeven' | 'running'
+  setup_grade: string
+  mistakes: string[]
+  notes: string
+}
+
 function parseCustomDateTime(value: string): string | undefined {
   if (!value) return undefined
 
-  // Matches DD-MM-YYYY HH:mm (or DD-MM-YYY HH:mm)
   const match = value.trim().match(/^(\d{2})-(\d{2})-(\d{3,4})(?:\s+(\d{2}):(\d{2}))?$/)
   if (match) {
     const [, dd, mm, rawYear, hh = '00', min = '00'] = match
@@ -26,54 +44,32 @@ function parseCustomDateTime(value: string): string | undefined {
   return !isNaN(fallback.getTime()) ? fallback.toISOString() : undefined
 }
 
-export async function createTradeAction(
-  _prevState: SaveTradeActionState,
-  formData: FormData
+export async function saveTradeDirectAction(
+  payload: SaveTradePayload,
+  screenshotFormData?: FormData
 ): Promise<SaveTradeActionState> {
   try {
-    const strategyId = formData.get('strategy_id')?.toString().trim() || ''
-    const accountType = formData.get('account_type')?.toString().trim() || 'real'
-    const symbol = formData.get('symbol')?.toString().trim().toUpperCase() || ''
-    const direction = formData.get('direction')?.toString().trim() || 'long'
-    const session = formData.get('session')?.toString().trim() || ''
-    const status = formData.get('status')?.toString().trim() || 'closed'
-
-    const entryTimeRaw = formData.get('entry_time')?.toString().trim() || ''
-    const exitTimeRaw = formData.get('exit_time')?.toString().trim() || ''
-
-    const stopLoss = Number(formData.get('stop_loss'))
-    const takeProfitRaw = formData.get('take_profit')?.toString().trim()
-    const lotSize = Number(formData.get('lot_size'))
-
-    const netPnlRaw = formData.get('net_pnl')?.toString().trim()
-    const rMultipleRaw = formData.get('r_multiple')?.toString().trim()
-    const outcome = formData.get('outcome')?.toString().trim() || 'win'
-
-    const setupGrade = formData.get('setup_grade')?.toString().trim() || ''
-    const mistakes = formData.getAll('mistakes').map((m) => m.toString())
-    const notes = formData.get('notes')?.toString().trim() || ''
-
-    if (!strategyId || !symbol || !stopLoss || !lotSize) {
+    if (!payload.strategy_id || !payload.symbol || !payload.stop_loss || !payload.lot_size) {
       return {
         success: false,
         message: 'Strategy, Symbol, Stop Loss, and Lot Size are required.',
       }
     }
 
-    const parsedEntryTime = parseCustomDateTime(entryTimeRaw) || new Date().toISOString()
-    const parsedExitTime = parseCustomDateTime(exitTimeRaw)
+    const parsedEntryTime =
+      parseCustomDateTime(payload.entry_time) || new Date().toISOString()
+    const parsedExitTime = parseCustomDateTime(payload.exit_time)
 
-    // Handle optional chart screenshot upload to Sanity Assets
     let imageAssetRef:
       | { _type: 'image'; asset: { _type: 'reference'; _ref: string } }
       | undefined
-    const screenshotFile = formData.get('chart_screenshot') as File | null
 
+    const screenshotFile = screenshotFormData?.get('chart_screenshot') as File | null
     if (screenshotFile && screenshotFile.size > 0) {
       const arrayBuffer = await screenshotFile.arrayBuffer()
       const buffer = Buffer.from(arrayBuffer)
       const uploadedAsset = await writeClient.assets.upload('image', buffer, {
-        filename: screenshotFile.name || `${symbol}-${Date.now()}.png`,
+        filename: screenshotFile.name || `${payload.symbol}-${Date.now()}.png`,
         contentType: screenshotFile.type || 'image/png',
       })
       imageAssetRef = {
@@ -85,44 +81,46 @@ export async function createTradeAction(
       }
     }
 
-    await writeClient.create({
+    const created = await writeClient.create({
       _type: 'saved-trade',
       strategy: {
         _type: 'reference',
-        _ref: strategyId,
+        _ref: payload.strategy_id,
       },
-      account_type: accountType,
-      symbol,
-      direction,
-      ...(session ? { session } : {}),
-      status,
+      account_type: payload.account_type,
+      symbol: payload.symbol.trim().toUpperCase(),
+      direction: payload.direction,
+      ...(payload.session ? { session: payload.session } : {}),
+      status: payload.status,
       entry_time: parsedEntryTime,
       ...(parsedExitTime ? { exit_time: parsedExitTime } : {}),
-      stop_loss: stopLoss,
-      ...(takeProfitRaw ? { take_profit: Number(takeProfitRaw) } : {}),
-      lot_size: lotSize,
-      ...(netPnlRaw !== undefined && netPnlRaw !== '' ? { net_pnl: Number(netPnlRaw) } : {}),
-      ...(rMultipleRaw !== undefined && rMultipleRaw !== ''
-        ? { r_multiple: Number(rMultipleRaw) }
+      stop_loss: payload.stop_loss,
+      ...(typeof payload.take_profit === 'number' && !isNaN(payload.take_profit)
+        ? { take_profit: payload.take_profit }
         : {}),
-      outcome,
-      ...(setupGrade ? { setup_grade: setupGrade } : {}),
-      ...(mistakes.length > 0 ? { mistakes } : {}),
+      lot_size: payload.lot_size,
+      ...(typeof payload.net_pnl === 'number' && !isNaN(payload.net_pnl)
+        ? { net_pnl: payload.net_pnl }
+        : {}),
+      ...(typeof payload.r_multiple === 'number' && !isNaN(payload.r_multiple)
+        ? { r_multiple: payload.r_multiple }
+        : {}),
+      outcome: payload.outcome,
+      ...(payload.setup_grade ? { setup_grade: payload.setup_grade } : {}),
+      ...(payload.mistakes.length > 0 ? { mistakes: payload.mistakes } : {}),
       ...(imageAssetRef ? { chart_screenshot: imageAssetRef } : {}),
-      ...(notes ? { notes } : {}),
+      ...(payload.notes ? { notes: payload.notes } : {}),
     })
-
-    revalidatePath('/save-trade')
 
     return {
       success: true,
-      message: `${accountType === 'paper' ? '[PAPER]' : '[LIVE]'} ${symbol} ${direction.toUpperCase()} logged to journal.`,
+      message: `Saved! the trade to Log Book`,
     }
   } catch (error) {
     console.error('Sanity Create Trade Error:', error)
     return {
       success: false,
-      message: 'Failed to save trade to Sanity.',
+      message: error instanceof Error ? error.message : 'Failed to save trade to Sanity.',
     }
   }
 }
