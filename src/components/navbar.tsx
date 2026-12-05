@@ -8,6 +8,7 @@ const navItems = [
   { label: 'Dashboard', href: '/' },
   { label: 'All Trades', href: '/all-trades' },
   { label: 'Save Trade', href: '/save-trade' },
+  { label: 'Add Strategy', href: '/strategy' },
 
 ]
 
