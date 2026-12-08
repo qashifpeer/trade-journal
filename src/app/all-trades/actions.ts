@@ -11,18 +11,19 @@ export type TradeMutationState = {
 function parseCustomDateTime(value: string): string | undefined {
   if (!value) return undefined
 
-  const match = value.trim().match(/^(\d{2})-(\d{2})-(\d{3,4})(?:\s+(\d{2}):(\d{2}))?$/)
+  const match = value
+    .trim()
+    .match(/^(\d{2})-(\d{2})-(\d{3,4})(?:\s+(\d{2}):(\d{2}))?$/)
   if (match) {
     const [, dd, mm, rawYear, hh = '00', min = '00'] = match
     const yyyy = rawYear.length === 3 ? `2${rawYear}` : rawYear
-    const parsed = new Date(`${yyyy}-${mm}-${dd}T${hh}:${min}:00`)
+    const parsed = new Date(`${yyyy}-${mm}-${dd}T${hh}:${min}:00+05:30`)
     if (!isNaN(parsed.getTime())) {
       return parsed.toISOString()
     }
   }
 
-  const fallback = new Date(value)
-  return !isNaN(fallback.getTime()) ? fallback.toISOString() : undefined
+  return undefined
 }
 
 export async function updateTradeAction(
@@ -45,8 +46,8 @@ export async function updateTradeAction(
     const entryTimeRaw = formData.get('entry_time')?.toString().trim() || ''
     const exitTimeRaw = formData.get('exit_time')?.toString().trim() || ''
 
-    const stopLoss = Number(formData.get('stop_loss'))
-    const takeProfitRaw = formData.get('take_profit')?.toString().trim()
+    const riskTaken = Number(formData.get('risk_taken'))
+    const targetRaw = formData.get('target')?.toString().trim()
     const lotSize = Number(formData.get('lot_size'))
 
     const netPnlRaw = formData.get('net_pnl')?.toString().trim()
@@ -57,10 +58,10 @@ export async function updateTradeAction(
     const mistakes = formData.getAll('mistakes').map((m) => m.toString())
     const notes = formData.get('notes')?.toString().trim() || ''
 
-    if (!strategyId || !symbol || !stopLoss || !lotSize) {
+    if (!strategyId || !symbol || !riskTaken || riskTaken <= 0 || !lotSize || lotSize <= 0) {
       return {
         success: false,
-        message: 'Strategy, Symbol, Stop Loss, and Lot Size are required.',
+        message: 'Strategy, Symbol, Risk Taken (₹), and Lot Size are required.',
       }
     }
 
@@ -94,7 +95,7 @@ export async function updateTradeAction(
       symbol,
       direction,
       status,
-      stop_loss: stopLoss,
+      risk_taken: riskTaken,
       lot_size: lotSize,
       outcome,
       setup_grade: setupGrade,
@@ -106,13 +107,14 @@ export async function updateTradeAction(
       ...(imageAssetRef ? { chart_screenshot: imageAssetRef } : {}),
     })
 
-    const fieldsToUnset: string[] = []
+    // Unset legacy stop_loss/take_profit and handle optional numeric fields cleanly
+    const fieldsToUnset: string[] = ['stop_loss', 'take_profit']
     const fieldsToSet: Record<string, number> = {}
 
-    if (takeProfitRaw !== undefined && takeProfitRaw !== '') {
-      fieldsToSet.take_profit = Number(takeProfitRaw)
+    if (targetRaw !== undefined && targetRaw !== '') {
+      fieldsToSet.target = Number(targetRaw)
     } else {
-      fieldsToUnset.push('take_profit')
+      fieldsToUnset.push('target')
     }
 
     if (netPnlRaw !== undefined && netPnlRaw !== '') {
@@ -136,6 +138,7 @@ export async function updateTradeAction(
 
     await patch.commit()
 
+    revalidatePath('/')
     revalidatePath('/all-trades')
     revalidatePath('/open-trades')
 
@@ -160,6 +163,7 @@ export async function deleteTradeAction(tradeId: string): Promise<TradeMutationS
 
     await writeClient.delete(tradeId)
 
+    revalidatePath('/')
     revalidatePath('/all-trades')
     revalidatePath('/open-trades')
 

@@ -1,5 +1,6 @@
 'use server'
 
+import { revalidatePath } from 'next/cache'
 import { writeClient } from '@/src/sanity/lib/client'
 
 export type SaveTradeActionState = {
@@ -16,8 +17,8 @@ export type SaveTradePayload = {
   status: 'open' | 'closed' | 'breakeven'
   entry_time: string
   exit_time: string
-  stop_loss: number
-  take_profit?: number
+  risk_taken: number
+  target?: number
   lot_size: number
   net_pnl?: number
   r_multiple?: number
@@ -30,18 +31,19 @@ export type SaveTradePayload = {
 function parseCustomDateTime(value: string): string | undefined {
   if (!value) return undefined
 
-  const match = value.trim().match(/^(\d{2})-(\d{2})-(\d{3,4})(?:\s+(\d{2}):(\d{2}))?$/)
+  const match = value
+    .trim()
+    .match(/^(\d{2})-(\d{2})-(\d{3,4})(?:\s+(\d{2}):(\d{2}))?$/)
   if (match) {
     const [, dd, mm, rawYear, hh = '00', min = '00'] = match
     const yyyy = rawYear.length === 3 ? `2${rawYear}` : rawYear
-    const parsed = new Date(`${yyyy}-${mm}-${dd}T${hh}:${min}:00`)
+    const parsed = new Date(`${yyyy}-${mm}-${dd}T${hh}:${min}:00+05:30`)
     if (!isNaN(parsed.getTime())) {
       return parsed.toISOString()
     }
   }
 
-  const fallback = new Date(value)
-  return !isNaN(fallback.getTime()) ? fallback.toISOString() : undefined
+  return undefined
 }
 
 export async function saveTradeDirectAction(
@@ -49,10 +51,17 @@ export async function saveTradeDirectAction(
   screenshotFormData?: FormData
 ): Promise<SaveTradeActionState> {
   try {
-    if (!payload.strategy_id || !payload.symbol || !payload.stop_loss || !payload.lot_size) {
+    if (
+      !payload.strategy_id ||
+      !payload.symbol ||
+      !payload.risk_taken ||
+      payload.risk_taken <= 0 ||
+      !payload.lot_size ||
+      payload.lot_size <= 0
+    ) {
       return {
         success: false,
-        message: 'Strategy, Symbol, Stop Loss, and Lot Size are required.',
+        message: 'Strategy, Symbol, Risk Taken (₹), and Lot Size are required.',
       }
     }
 
@@ -81,7 +90,7 @@ export async function saveTradeDirectAction(
       }
     }
 
-    const created = await writeClient.create({
+    await writeClient.create({
       _type: 'saved-trade',
       strategy: {
         _type: 'reference',
@@ -94,9 +103,9 @@ export async function saveTradeDirectAction(
       status: payload.status,
       entry_time: parsedEntryTime,
       ...(parsedExitTime ? { exit_time: parsedExitTime } : {}),
-      stop_loss: payload.stop_loss,
-      ...(typeof payload.take_profit === 'number' && !isNaN(payload.take_profit)
-        ? { take_profit: payload.take_profit }
+      risk_taken: payload.risk_taken,
+      ...(typeof payload.target === 'number' && !isNaN(payload.target)
+        ? { target: payload.target }
         : {}),
       lot_size: payload.lot_size,
       ...(typeof payload.net_pnl === 'number' && !isNaN(payload.net_pnl)
@@ -112,9 +121,14 @@ export async function saveTradeDirectAction(
       ...(payload.notes ? { notes: payload.notes } : {}),
     })
 
+    revalidatePath('/')
+    revalidatePath('/save-trade')
+    revalidatePath('/open-trades')
+    revalidatePath('/all-trades')
+
     return {
       success: true,
-      message: `Saved! the trade to Log Book`,
+      message: 'Saved! the trade to Log Book',
     }
   } catch (error) {
     console.error('Sanity Create Trade Error:', error)

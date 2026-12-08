@@ -31,13 +31,19 @@ const MISTAKE_OPTIONS = [
 ];
 
 function getFormattedDateTimeNow() {
-  const now = new Date();
-  const dd = String(now.getDate()).padStart(2, "0");
-  const mm = String(now.getMonth() + 1).padStart(2, "0");
-  const yyyy = String(now.getFullYear());
-  const hh = String(now.getHours()).padStart(2, "0");
-  const min = String(now.getMinutes()).padStart(2, "0");
-  return `${dd}-${mm}-${yyyy} ${hh}:${min}`;
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Kolkata",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(new Date());
+
+  const get = (type: string) =>
+    parts.find((p) => p.type === type)?.value || "";
+  return `${get("day")}-${get("month")}-${get("year")} ${get("hour")}:${get("minute")}`;
 }
 
 export default function SaveTradeForm({
@@ -60,8 +66,8 @@ export default function SaveTradeForm({
   const [entryTime, setEntryTime] = useState(getFormattedDateTimeNow);
   const [exitTime, setExitTime] = useState(getFormattedDateTimeNow);
 
-  const [stopLoss, setStopLoss] = useState("");
-  const [takeProfit, setTakeProfit] = useState("");
+  const [riskTaken, setRiskTaken] = useState("");
+  const [target, setTarget] = useState("");
   const [lotSize, setLotSize] = useState("0.10");
 
   const [netPnl, setNetPnl] = useState("");
@@ -97,15 +103,21 @@ export default function SaveTradeForm({
     if (isSubmitting) return;
 
     if (!strategyId) {
-      setStatusMsg({ success: false, text: "Please select a Playbook Strategy." });
+      setStatusMsg({
+        success: false,
+        text: "Please select a Playbook Strategy.",
+      });
       return;
     }
     if (!symbol.trim()) {
       setStatusMsg({ success: false, text: "Please enter a Symbol / Pair." });
       return;
     }
-    if (!stopLoss || Number(stopLoss) <= 0) {
-      setStatusMsg({ success: false, text: "Please enter a valid Stop Loss." });
+    if (!riskTaken || Number(riskTaken) <= 0) {
+      setStatusMsg({
+        success: false,
+        text: "Please enter a valid Risk Taken (₹).",
+      });
       return;
     }
     if (!lotSize || Number(lotSize) <= 0) {
@@ -134,8 +146,8 @@ export default function SaveTradeForm({
           status,
           entry_time: entryTime,
           exit_time: exitTime,
-          stop_loss: Number(stopLoss),
-          ...(takeProfit !== "" ? { take_profit: Number(takeProfit) } : {}),
+          risk_taken: Number(riskTaken),
+          ...(target !== "" ? { target: Number(target) } : {}),
           lot_size: Number(lotSize),
           ...(netPnl !== "" ? { net_pnl: Number(netPnl) } : {}),
           ...(rMultiple !== "" ? { r_multiple: Number(rMultiple) } : {}),
@@ -154,8 +166,8 @@ export default function SaveTradeForm({
 
       if (result?.success) {
         const currentNow = getFormattedDateTimeNow();
-        setStopLoss("");
-        setTakeProfit("");
+        setRiskTaken("");
+        setTarget("");
         setNetPnl("");
         setRMultiple("");
         setEntryTime(currentNow);
@@ -366,7 +378,7 @@ export default function SaveTradeForm({
         </div>
       </section>
 
-      {/* CARD 2: Risk Levels, Size & Timing */}
+      {/* CARD 2: Risk Taken, Target, Size & Timing */}
       <section className="rounded-2xl border border-slate-800/90 bg-[#0c1019]/90 backdrop-blur-xl p-4 sm:p-6 space-y-4">
         <h2 className="text-xs font-mono uppercase tracking-widest text-cyan-400">
           02 // Risk & Timing
@@ -375,38 +387,38 @@ export default function SaveTradeForm({
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label
-              htmlFor="stop_loss"
+              htmlFor="risk_taken"
               className="block text-[11px] font-mono uppercase tracking-wider text-rose-400/90 mb-1.5"
             >
-              Stop Loss <span className="text-cyan-400">*</span>
+              Risk Taken (₹) <span className="text-cyan-400">*</span>
             </label>
             <input
-              id="stop_loss"
+              id="risk_taken"
               type="number"
               step="any"
               inputMode="decimal"
-              value={stopLoss}
-              onChange={(e) => setStopLoss(e.target.value)}
-              placeholder="2645.00"
+              value={riskTaken}
+              onChange={(e) => setRiskTaken(e.target.value)}
+              placeholder="1500"
               className="min-h-[46px] w-full rounded-xl border border-rose-500/30 bg-[#080b11] px-3.5 py-2.5 font-mono text-sm text-rose-200 outline-none focus:border-rose-400"
             />
           </div>
 
           <div>
             <label
-              htmlFor="take_profit"
+              htmlFor="target"
               className="block text-[11px] font-mono uppercase tracking-wider text-emerald-400/90 mb-1.5"
             >
-              Take Profit
+              Target (₹)
             </label>
             <input
-              id="take_profit"
+              id="target"
               type="number"
               step="any"
               inputMode="decimal"
-              value={takeProfit}
-              onChange={(e) => setTakeProfit(e.target.value)}
-              placeholder="2665.00"
+              value={target}
+              onChange={(e) => setTarget(e.target.value)}
+              placeholder="3000"
               className="min-h-[46px] w-full rounded-xl border border-emerald-500/30 bg-[#080b11] px-3.5 py-2.5 font-mono text-sm text-emerald-200 outline-none focus:border-emerald-400"
             />
           </div>
@@ -453,7 +465,7 @@ export default function SaveTradeForm({
               type="text"
               value={entryTime}
               onChange={(e) => setEntryTime(e.target.value)}
-              placeholder="04-12-2026 18:06"
+              placeholder="08-12-2026 09:10"
               className="min-h-[46px] w-full rounded-xl border border-slate-700/80 bg-[#080b11] px-3.5 py-2.5 font-mono text-xs text-slate-200 outline-none focus:border-cyan-400"
             />
           </div>
@@ -479,7 +491,7 @@ export default function SaveTradeForm({
               type="text"
               value={exitTime}
               onChange={(e) => setExitTime(e.target.value)}
-              placeholder="04-12-2026 18:06"
+              placeholder="08-12-2026 09:10"
               className="min-h-[46px] w-full rounded-xl border border-slate-700/80 bg-[#080b11] px-3.5 py-2.5 font-mono text-xs text-slate-200 outline-none focus:border-cyan-400"
             />
           </div>
@@ -553,7 +565,7 @@ export default function SaveTradeForm({
               inputMode="decimal"
               value={netPnl}
               onChange={(e) => setNetPnl(e.target.value)}
-              placeholder="115.00"
+              placeholder="1500.00"
               className="min-h-[46px] w-full rounded-xl border border-slate-700/80 bg-[#080b11] px-3.5 py-2.5 font-mono text-sm text-slate-100 outline-none focus:border-cyan-400"
             />
           </div>
@@ -572,7 +584,7 @@ export default function SaveTradeForm({
               inputMode="decimal"
               value={rMultiple}
               onChange={(e) => setRMultiple(e.target.value)}
-              placeholder="2.1"
+              placeholder="2.0"
               className="min-h-[46px] w-full rounded-xl border border-slate-700/80 bg-[#080b11] px-3.5 py-2.5 font-mono text-sm text-slate-100 outline-none focus:border-cyan-400"
             />
           </div>
