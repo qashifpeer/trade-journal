@@ -10,7 +10,9 @@ export default async function SaveTradePage() {
       _id,
       strategy_name,
       status
-    }`
+    }`,
+    {},
+    { cache: 'no-store' }
   )
 
   return (

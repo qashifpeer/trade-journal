@@ -97,14 +97,14 @@ export const savedTradeType = defineType({
     // 3. Price, Risk & Position Sizing
    
     defineField({
-      name: 'stop_loss',
-      title: 'Stop Loss',
+      name: 'risk_taken',
+      title: 'Risk Taken (₹)',
       type: 'number',
       validation: (rule) => rule.required().positive(),
     }),
     defineField({
-      name: 'take_profit',
-      title: 'Take Profit',
+      name: 'target',
+      title: 'Target (₹)',
       type: 'number',
       validation: (rule) => rule.positive(),
     }),

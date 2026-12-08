@@ -18,7 +18,9 @@ export type OpenTradeItem = {
   status: 'open' | 'closed' | 'breakeven'
   entry_time?: string
   exit_time?: string
-  stop_loss: number
+  risk_taken?: number
+  target?: number
+  stop_loss?: number
   take_profit?: number
   lot_size: number
   net_pnl?: number
@@ -44,17 +46,25 @@ const MISTAKE_OPTIONS = [
   { label: 'Early Exit', value: 'early-exit' },
   { label: 'Over-leveraged', value: 'over-leveraged' },
   { label: 'Revenge Trade', value: 'revenge-trade' },
+  { label: 'Over Trading', value: 'over-trading' },
 ]
 
 function formatToDDMMYYYY(isoString?: string, fallbackToNow = false): string {
   const date = isoString ? new Date(isoString) : fallbackToNow ? new Date() : null
   if (!date || isNaN(date.getTime())) return ''
-  const dd = String(date.getDate()).padStart(2, '0')
-  const mm = String(date.getMonth() + 1).padStart(2, '0')
-  const yyyy = String(date.getFullYear())
-  const hh = String(date.getHours()).padStart(2, '0')
-  const min = String(date.getMinutes()).padStart(2, '0')
-  return `${dd}-${mm}-${yyyy} ${hh}:${min}`
+
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(date)
+
+  const get = (type: string) => parts.find((p) => p.type === type)?.value || ''
+  return `${get('day')}-${get('month')}-${get('year')} ${get('hour')}:${get('minute')}`
 }
 
 export default function OpenTradesClient({
@@ -68,7 +78,6 @@ export default function OpenTradesClient({
   const [dismissed, setDismissed] = useState(false)
   const [modeFilter, setModeFilter] = useState<'all' | 'real' | 'paper'>('all')
 
-  // Editable form states populated when a trade is clicked
   const [accountType, setAccountType] = useState<'real' | 'paper'>('real')
   const [strategyId, setStrategyId] = useState('')
   const [symbol, setSymbol] = useState('')
@@ -77,8 +86,8 @@ export default function OpenTradesClient({
   const [status, setStatus] = useState<'open' | 'closed' | 'breakeven'>('open')
   const [entryTime, setEntryTime] = useState('')
   const [exitTime, setExitTime] = useState('')
-  const [stopLoss, setStopLoss] = useState('')
-  const [takeProfit, setTakeProfit] = useState('')
+  const [riskTaken, setRiskTaken] = useState('')
+  const [target, setTarget] = useState('')
   const [lotSize, setLotSize] = useState('')
   const [netPnl, setNetPnl] = useState('')
   const [rMultiple, setRMultiple] = useState('')
@@ -98,10 +107,14 @@ export default function OpenTradesClient({
     setDirection(trade.direction || 'long')
     setSession(trade.session || 'london')
     setStatus(trade.status || 'open')
-    setEntryTime(formatToDDMMYYYY(trade.entry_time, true))
-    setExitTime(formatToDDMMYYYY(trade.exit_time, true))
-    setStopLoss(trade.stop_loss !== undefined ? String(trade.stop_loss) : '')
-    setTakeProfit(trade.take_profit !== undefined ? String(trade.take_profit) : '')
+    setEntryTime(formatToDDMMYYYY(trade.entry_time, false))
+    setExitTime(formatToDDMMYYYY(trade.exit_time, false))
+
+    const resolvedRisk = trade.risk_taken ?? trade.stop_loss
+    const resolvedTarget = trade.target ?? trade.take_profit
+    setRiskTaken(resolvedRisk !== undefined ? String(resolvedRisk) : '')
+    setTarget(resolvedTarget !== undefined ? String(resolvedTarget) : '')
+
     setLotSize(trade.lot_size !== undefined ? String(trade.lot_size) : '')
     setNetPnl(trade.net_pnl !== undefined ? String(trade.net_pnl) : '')
     setRMultiple(trade.r_multiple !== undefined ? String(trade.r_multiple) : '')
@@ -133,7 +146,7 @@ export default function OpenTradesClient({
       const intent = formData.get('submit_intent')?.toString()
       if (intent === 'close') {
         formData.set('status', 'closed')
-        if (!formData.get('exit_time')) {
+        if (!formData.get('exit_time')?.toString().trim()) {
           formData.set('exit_time', formatToDDMMYYYY(undefined, true))
         }
       }
@@ -458,6 +471,8 @@ export default function OpenTradesClient({
                     <option value="london">London</option>
                     <option value="new-york">New York</option>
                     <option value="overlap">LDN / NY Overlap</option>
+                    <option value="nifty-9-12">Nifty Morning</option>
+                    <option value="nifty-12-3">Nifty Evening</option>
                   </select>
                 </div>
 
@@ -478,35 +493,35 @@ export default function OpenTradesClient({
                 </div>
               </div>
 
-              {/* Stop Loss & Take Profit */}
+              {/* Risk Taken & Target */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[11px] font-mono uppercase tracking-wider text-rose-400 mb-1.5">
-                    Stop Loss
+                    Risk Taken (₹)
                   </label>
                   <input
-                    name="stop_loss"
+                    name="risk_taken"
                     type="number"
                     step="any"
                     inputMode="decimal"
                     required
-                    value={stopLoss}
-                    onChange={(e) => setStopLoss(e.target.value)}
+                    value={riskTaken}
+                    onChange={(e) => setRiskTaken(e.target.value)}
                     className="min-h-[44px] w-full rounded-xl border border-rose-500/30 bg-[#080b11] px-3 py-2 font-mono text-sm text-rose-200 outline-none focus:border-rose-400"
                   />
                 </div>
 
                 <div>
                   <label className="block text-[11px] font-mono uppercase tracking-wider text-emerald-400 mb-1.5">
-                    Take Profit
+                    Target (₹)
                   </label>
                   <input
-                    name="take_profit"
+                    name="target"
                     type="number"
                     step="any"
                     inputMode="decimal"
-                    value={takeProfit}
-                    onChange={(e) => setTakeProfit(e.target.value)}
+                    value={target}
+                    onChange={(e) => setTarget(e.target.value)}
                     className="min-h-[44px] w-full rounded-xl border border-emerald-500/30 bg-[#080b11] px-3 py-2 font-mono text-sm text-emerald-200 outline-none focus:border-emerald-400"
                   />
                 </div>
@@ -532,6 +547,7 @@ export default function OpenTradesClient({
                     type="text"
                     value={entryTime}
                     onChange={(e) => setEntryTime(e.target.value)}
+                    placeholder="DD-MM-YYYY HH:mm"
                     className="min-h-[44px] w-full rounded-xl border border-slate-700/80 bg-[#080b11] px-3 py-2 font-mono text-xs text-slate-200 outline-none focus:border-cyan-400"
                   />
                 </div>
@@ -554,6 +570,7 @@ export default function OpenTradesClient({
                     type="text"
                     value={exitTime}
                     onChange={(e) => setExitTime(e.target.value)}
+                    placeholder="DD-MM-YYYY HH:mm"
                     className="min-h-[44px] w-full rounded-xl border border-slate-700/80 bg-[#080b11] px-3 py-2 font-mono text-xs text-slate-200 outline-none focus:border-cyan-400"
                   />
                 </div>
@@ -592,7 +609,7 @@ export default function OpenTradesClient({
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-[11px] font-mono uppercase tracking-wider text-slate-400 mb-1.5">
-                      Net P&L ($)
+                      Net P&amp;L (₹)
                     </label>
                     <input
                       name="net_pnl"
@@ -730,7 +747,7 @@ export default function OpenTradesClient({
               {/* Notes */}
               <div>
                 <label className="block text-[11px] font-mono uppercase tracking-wider text-slate-400 mb-1.5">
-                  Notes & Reflections
+                  Notes &amp; Reflections
                 </label>
                 <textarea
                   name="notes"

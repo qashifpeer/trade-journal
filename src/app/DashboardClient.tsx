@@ -9,10 +9,20 @@ export interface TradeRecord {
   account_type: "real" | "paper";
   symbol: string;
   direction: "long" | "short";
-  session?: "asian" | "london" | "new-york" | "overlap";
+  session?:
+    | "asian"
+    | "london"
+    | "new-york"
+    | "overlap"
+    | "nifty-9-12"
+    | "nifty-12-3";
   status: "open" | "closed" | "breakeven";
   entry_time: string; // ISO datetime
   exit_time?: string;
+  risk_taken?: number | string;
+  target?: number | string;
+  stop_loss?: number | string;
+  take_profit?: number | string;
   lot_size: number;
   net_pnl?: number;
   r_multiple?: number;
@@ -36,6 +46,8 @@ interface DashboardClientProps {
   strategies: StrategyRecord[];
 }
 
+type DatePreset = "today" | "this-month" | "this-year" | "all-time" | "custom";
+
 const MISTAKE_LABELS: Record<string, string> = {
   fomo: "FOMO Entry",
   "moved-sl": "Moved Stop Loss",
@@ -50,6 +62,8 @@ const SESSION_LABELS: Record<string, string> = {
   london: "London",
   "new-york": "New York",
   overlap: "London / NY Overlap",
+  "nifty-9-12": "Nifty Morning",
+  "nifty-12-3": "Nifty Evening",
 };
 
 function formatDDMMYYYY(isoString?: string): string {
@@ -60,6 +74,13 @@ function formatDDMMYYYY(isoString?: string): string {
   const mm = String(d.getMonth() + 1).padStart(2, "0");
   const yyyy = d.getFullYear();
   return `${dd}-${mm}-${yyyy}`;
+}
+
+function toLocalYYYYMMDD(date: Date): string {
+  const yyyy = date.getFullYear();
+  const mm = String(date.getMonth() + 1).padStart(2, "0");
+  const dd = String(date.getDate()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd}`;
 }
 
 function formatTimeHHMM(isoString?: string): string {
@@ -73,12 +94,35 @@ function formatTimeHHMM(isoString?: string): string {
   });
 }
 
-function formatINR(amount: number): string {
-  const sign = amount > 0 ? "+" : amount < 0 ? "-" : "";
+function formatINR(amount: number, showPlus = true): string {
+  const sign = amount > 0 && showPlus ? "+" : amount < 0 ? "-" : "";
   return `${sign}₹${Math.abs(amount).toLocaleString("en-IN", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
+}
+
+function parseRisk(t: TradeRecord): number {
+  const raw = t.risk_taken ?? t.stop_loss;
+  const num = Number(raw);
+  return Number.isFinite(num) && num > 0 ? num : 0;
+}
+
+function parseTarget(t: TradeRecord): number {
+  const raw = t.target ?? t.take_profit;
+  const num = Number(raw);
+  return Number.isFinite(num) && num > 0 ? num : 0;
+}
+
+function getEffectiveR(t: TradeRecord): number | null {
+  if (typeof t.r_multiple === "number" && !Number.isNaN(t.r_multiple)) {
+    return t.r_multiple;
+  }
+  const risk = parseRisk(t);
+  if (typeof t.net_pnl === "number" && risk > 0) {
+    return Number((t.net_pnl / risk).toFixed(2));
+  }
+  return null;
 }
 
 export default function DashboardClient({
@@ -88,13 +132,89 @@ export default function DashboardClient({
   const [accountFilter, setAccountFilter] = useState<"real" | "paper" | "all">(
     "real"
   );
+  const [datePreset, setDatePreset] = useState<DatePreset>("this-month");
+
+  const todayIsoDate = useMemo(() => toLocalYYYYMMDD(new Date()), []);
+  const firstOfMonthIsoDate = useMemo(() => {
+    const now = new Date();
+    return toLocalYYYYMMDD(new Date(now.getFullYear(), now.getMonth(), 1));
+  }, []);
+
+  const [customFrom, setCustomFrom] = useState<string>(firstOfMonthIsoDate);
+  const [customTo, setCustomTo] = useState<string>(todayIsoDate);
 
   const todayStr = useMemo(() => formatDDMMYYYY(new Date().toISOString()), []);
 
+  const periodLabel = useMemo(() => {
+    switch (datePreset) {
+      case "today":
+        return `Today (${todayStr})`;
+      case "this-month":
+        return new Date().toLocaleDateString("en-IN", {
+          month: "long",
+          year: "numeric",
+        });
+      case "this-year":
+        return `Year ${new Date().getFullYear()}`;
+      case "custom":
+        return `${customFrom ? formatDDMMYYYY(customFrom) : "Start"} → ${
+          customTo ? formatDDMMYYYY(customTo) : "Now"
+        }`;
+      default:
+        return "All Time";
+    }
+  }, [datePreset, todayStr, customFrom, customTo]);
+
+  // Filter by Account Mode AND Date Range
   const filteredTrades = useMemo(() => {
-    if (accountFilter === "all") return initialTrades;
-    return initialTrades.filter((t) => t.account_type === accountFilter);
-  }, [initialTrades, accountFilter]);
+    const now = new Date();
+    const currentYear = now.getFullYear();
+    const currentMonth = now.getMonth();
+
+    return initialTrades.filter((t) => {
+      // 1. Account Mode Check
+      if (accountFilter !== "all" && t.account_type !== accountFilter) {
+        return false;
+      }
+
+      // 2. Date Period Check
+      if (datePreset === "all-time") return true;
+
+      const entryDate = new Date(t.entry_time);
+      if (Number.isNaN(entryDate.getTime())) return false;
+
+      if (datePreset === "today") {
+        return toLocalYYYYMMDD(entryDate) === todayIsoDate;
+      }
+
+      if (datePreset === "this-month") {
+        return (
+          entryDate.getFullYear() === currentYear &&
+          entryDate.getMonth() === currentMonth
+        );
+      }
+
+      if (datePreset === "this-year") {
+        return entryDate.getFullYear() === currentYear;
+      }
+
+      if (datePreset === "custom") {
+        const entryDay = toLocalYYYYMMDD(entryDate);
+        if (customFrom && entryDay < customFrom) return false;
+        if (customTo && entryDay > customTo) return false;
+        return true;
+      }
+
+      return true;
+    });
+  }, [
+    initialTrades,
+    accountFilter,
+    datePreset,
+    todayIsoDate,
+    customFrom,
+    customTo,
+  ]);
 
   const stats = useMemo(() => {
     const openTrades = filteredTrades.filter(
@@ -114,8 +234,28 @@ export default function DashboardClient({
     let totalR = 0;
     let rCount = 0;
 
-    // Today's session
+    // Risk & Target Metrics
+    const openRiskExposure = openTrades.reduce(
+      (acc, t) => acc + parseRisk(t),
+      0
+    );
+    const openTargetPotential = openTrades.reduce(
+      (acc, t) => acc + parseTarget(t),
+      0
+    );
+
+    let totalRiskAllocated = 0;
+    let riskTradeCount = 0;
+    let plannedRRSum = 0;
+    let plannedRRCount = 0;
+
+    let targetCaptureSum = 0;
+    let targetCaptureCount = 0;
+    let overRiskBreaches = 0;
+
+    // Today's session (computed against account-matched trades for real-time guardrails)
     let todayPnl = 0;
+    let todayRiskUsed = 0;
     let todayTradesCount = 0;
     let todayFrustratedCount = 0;
     let todayRevengeOrOvertrade = 0;
@@ -126,7 +266,7 @@ export default function DashboardClient({
       short: { count: 0, wins: 0, pnl: 0 },
     };
 
-    // Setup Grade buckets (exact schema values)
+    // Setup Grade buckets
     const gradeMap: Record<
       string,
       { label: string; count: number; wins: number; pnl: number; badge: string }
@@ -176,13 +316,26 @@ export default function DashboardClient({
     // Strategy aggregation
     const strategyStats: Record<
       string,
-      { name: string; trades: number; wins: number; pnl: number; totalR: number }
+      {
+        name: string;
+        trades: number;
+        wins: number;
+        pnl: number;
+        totalR: number;
+        totalRisk: number;
+        totalTarget: number;
+        rrSamples: number;
+        plannedRRSum: number;
+      }
     > = {};
 
-    // Check today's trades (both open & closed for emotional guardrails)
-    for (const t of filteredTrades) {
+    // Today's guardrail & session stats (respects accountFilter regardless of datePreset)
+    for (const t of initialTrades) {
+      if (accountFilter !== "all" && t.account_type !== accountFilter) continue;
       if (formatDDMMYYYY(t.entry_time) === todayStr) {
         todayTradesCount += 1;
+        const r = parseRisk(t);
+        if (r > 0) todayRiskUsed += r;
         if (t.status !== "open" && t.outcome !== "running") {
           todayPnl += Number(t.net_pnl || 0);
         }
@@ -196,7 +349,7 @@ export default function DashboardClient({
       }
     }
 
-    // Aggregate closed trades
+    // Aggregate closed trades for the active period
     for (const t of closedTrades) {
       const val = Number(t.net_pnl || 0);
       netPnl += val;
@@ -217,8 +370,31 @@ export default function DashboardClient({
         breakevens += 1;
       }
 
-      if (typeof t.r_multiple === "number") {
-        totalR += t.r_multiple;
+      const risk = parseRisk(t);
+      const target = parseTarget(t);
+
+      if (risk > 0) {
+        totalRiskAllocated += risk;
+        riskTradeCount += 1;
+
+        if (val < 0 && Math.abs(val) > risk * 1.05) {
+          overRiskBreaches += 1;
+        }
+
+        if (target > 0) {
+          plannedRRSum += target / risk;
+          plannedRRCount += 1;
+        }
+      }
+
+      if (isWin && target > 0 && val > 0) {
+        targetCaptureSum += (val / target) * 100;
+        targetCaptureCount += 1;
+      }
+
+      const effectiveR = getEffectiveR(t);
+      if (effectiveR !== null) {
+        totalR += effectiveR;
         rCount += 1;
       }
 
@@ -276,19 +452,44 @@ export default function DashboardClient({
           wins: 0,
           pnl: 0,
           totalR: 0,
+          totalRisk: 0,
+          totalTarget: 0,
+          rrSamples: 0,
+          plannedRRSum: 0,
         };
       }
       strategyStats[sName].trades += 1;
       strategyStats[sName].pnl += val;
       if (isWin) strategyStats[sName].wins += 1;
-      if (typeof t.r_multiple === "number") {
-        strategyStats[sName].totalR += t.r_multiple;
+      if (effectiveR !== null) {
+        strategyStats[sName].totalR += effectiveR;
+      }
+      if (risk > 0) {
+        strategyStats[sName].totalRisk += risk;
+        if (target > 0) {
+          strategyStats[sName].totalTarget += target;
+          strategyStats[sName].plannedRRSum += target / risk;
+          strategyStats[sName].rrSamples += 1;
+        }
       }
     }
 
     const decisive = wins + losses;
     const winRate = decisive > 0 ? Math.round((wins / decisive) * 100) : 0;
     const avgR = rCount > 0 ? (totalR / rCount).toFixed(2) : "0.00";
+    const avgRisk =
+      riskTradeCount > 0 ? totalRiskAllocated / riskTradeCount : 0;
+    const avgPlannedRR =
+      plannedRRCount > 0 ? (plannedRRSum / plannedRRCount).toFixed(2) : "0.00";
+    const avgTargetCapture =
+      targetCaptureCount > 0
+        ? Math.round(targetCaptureSum / targetCaptureCount)
+        : 0;
+    const returnOnRiskPct =
+      totalRiskAllocated > 0
+        ? Math.round((netPnl / totalRiskAllocated) * 100)
+        : 0;
+
     const profitFactor =
       grossLoss > 0
         ? (grossProfit / grossLoss).toFixed(2)
@@ -323,7 +524,15 @@ export default function DashboardClient({
       winRate,
       avgR,
       profitFactor,
+      openRiskExposure,
+      openTargetPotential,
+      avgRisk,
+      avgPlannedRR,
+      avgTargetCapture,
+      returnOnRiskPct,
+      overRiskBreaches,
       todayPnl,
+      todayRiskUsed,
       todayTradesCount,
       todayFrustratedCount,
       todayRevengeOrOvertrade,
@@ -334,7 +543,7 @@ export default function DashboardClient({
       sortedSessions,
       sortedStrategies,
     };
-  }, [filteredTrades, todayStr]);
+  }, [filteredTrades, initialTrades, accountFilter, todayStr]);
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 pb-20">
@@ -349,7 +558,7 @@ export default function DashboardClient({
               </h1>
             </div>
             <p className="text-xs text-slate-400">
-              Today: <span className="font-mono text-slate-300">{todayStr}</span>{" "}
+              Viewing: <span className="font-mono text-cyan-300">{periodLabel}</span>{" "}
               • {strategies.filter((s) => s.status === "active").length} Active
               Playbooks
             </p>
@@ -384,50 +593,118 @@ export default function DashboardClient({
           </div>
         </div>
 
-        {/* Account Type Switcher */}
-        <div className="mx-auto flex max-w-6xl items-center justify-between border-t border-slate-900 px-4 py-2.5">
-          <span className="text-xs font-medium uppercase tracking-wider text-slate-500">
-            Account Mode
-          </span>
-          <div className="inline-flex rounded-lg border border-slate-800 bg-slate-900 p-0.5">
-            {(["real", "paper", "all"] as const).map((mode) => (
-              <button
-                key={mode}
-                onClick={() => setAccountFilter(mode)}
-                className={`rounded-md px-3 py-1 text-xs font-semibold transition ${
-                  accountFilter === mode
-                    ? mode === "real"
-                      ? "bg-emerald-500/20 text-emerald-300 shadow-[0_0_10px_rgba(16,185,129,0.2)]"
-                      : mode === "paper"
-                      ? "bg-cyan-500/20 text-cyan-300"
-                      : "bg-slate-700 text-white"
-                    : "text-slate-400 hover:text-slate-200"
-                }`}
-              >
-                {mode === "real"
-                  ? "Real Money"
-                  : mode === "paper"
-                  ? "Paper Demo"
-                  : "Combined"}
-              </button>
-            ))}
+        {/* Filter Controls Bar: Date Period & Account Mode */}
+        <div className="mx-auto flex max-w-6xl flex-col gap-2.5 border-t border-slate-900 px-4 py-2.5 lg:flex-row lg:items-center lg:justify-between">
+          {/* Date Period Pills */}
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-medium uppercase tracking-wider text-slate-500 mr-1">
+              Period
+            </span>
+            <div className="inline-flex flex-wrap rounded-lg border border-slate-800 bg-slate-900 p-0.5 gap-0.5">
+              {(
+                [
+                  { label: "Today", value: "today" },
+                  { label: "This Month", value: "this-month" },
+                  { label: "This Year", value: "this-year" },
+                  { label: "All Time", value: "all-time" },
+                  { label: "Custom", value: "custom" },
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.value}
+                  type="button"
+                  onClick={() => setDatePreset(item.value)}
+                  className={`rounded-md px-2.5 py-1 text-xs font-semibold transition cursor-pointer ${
+                    datePreset === item.value
+                      ? "bg-cyan-500/20 text-cyan-300 shadow-[0_0_10px_rgba(6,182,212,0.25)]"
+                      : "text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Custom Date Range Pickers */}
+            {datePreset === "custom" && (
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="date"
+                  value={customFrom}
+                  onChange={(e) => setCustomFrom(e.target.value)}
+                  aria-label="From Date"
+                  className="rounded-lg border border-cyan-500/40 bg-slate-900 px-2.5 py-1 font-mono text-xs text-slate-200 outline-none focus:border-cyan-400"
+                />
+                <span className="text-xs text-slate-500">to</span>
+                <input
+                  type="date"
+                  value={customTo}
+                  onChange={(e) => setCustomTo(e.target.value)}
+                  aria-label="To Date"
+                  className="rounded-lg border border-cyan-500/40 bg-slate-900 px-2.5 py-1 font-mono text-xs text-slate-200 outline-none focus:border-cyan-400"
+                />
+              </div>
+            )}
+          </div>
+
+          {/* Account Type Switcher */}
+          <div className="flex items-center justify-between gap-2 lg:justify-end">
+            <span className="text-xs font-medium uppercase tracking-wider text-slate-500">
+              Account
+            </span>
+            <div className="inline-flex rounded-lg border border-slate-800 bg-slate-900 p-0.5">
+              {(["real", "paper", "all"] as const).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => setAccountFilter(mode)}
+                  className={`rounded-md px-3 py-1 text-xs font-semibold transition cursor-pointer ${
+                    accountFilter === mode
+                      ? mode === "real"
+                        ? "bg-emerald-500/20 text-emerald-300 shadow-[0_0_10px_rgba(16,185,129,0.2)]"
+                        : mode === "paper"
+                        ? "bg-cyan-500/20 text-cyan-300"
+                        : "bg-slate-700 text-white"
+                      : "text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  {mode === "real"
+                    ? "Real Money"
+                    : mode === "paper"
+                    ? "Paper Demo"
+                    : "Combined"}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       </header>
 
       <main className="mx-auto max-w-6xl space-y-6 px-4 pt-6">
-        {/* Live Behavioral Guardrail Banner */}
+        {/* Live Behavioral & Risk Guardrail Banner */}
         {(stats.todayFrustratedCount > 0 ||
-          stats.todayRevengeOrOvertrade > 0) && (
+          stats.todayRevengeOrOvertrade > 0 ||
+          stats.overRiskBreaches > 0) && (
           <div className="rounded-xl border border-rose-500/40 bg-rose-950/30 px-4 py-3 text-rose-200 shadow-[0_0_20px_rgba(244,63,94,0.15)]">
             <p className="text-sm font-semibold text-rose-300">
-              Discipline Guardrail Triggered Today ({todayStr})
+              Discipline &amp; Risk Guardrail Alert
             </p>
             <p className="mt-0.5 text-xs text-rose-200/80">
-              You have logged {stats.todayFrustratedCount} &ldquo;Frustrated&rdquo;
-              setup(s) and {stats.todayRevengeOrOvertrade} Revenge/Over-trading
-              tag(s) today. Pause execution and review your checklist before
-              placing another order.
+              {stats.todayFrustratedCount > 0 ||
+              stats.todayRevengeOrOvertrade > 0 ? (
+                <>
+                  Today ({todayStr}): {stats.todayFrustratedCount} &ldquo;Frustrated&rdquo;
+                  setup(s) and {stats.todayRevengeOrOvertrade}{" "}
+                  Revenge/Over-trading tag(s).{" "}
+                </>
+              ) : null}
+              {stats.overRiskBreaches > 0 ? (
+                <>
+                  In {periodLabel}: {stats.overRiskBreaches} closed trade(s)
+                  exceeded your planned risk limit (₹).{" "}
+                </>
+              ) : null}
+              Review your risk cap before placing another order.
             </p>
           </div>
         )}
@@ -466,9 +743,11 @@ export default function DashboardClient({
             </p>
           </div>
 
-          {/* Average R-Multiple */}
+          {/* Realized vs Planned R:R */}
           <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
-            <p className="text-xs font-medium text-slate-400">Avg R-Multiple</p>
+            <p className="text-xs font-medium text-slate-400">
+              Realized Avg R
+            </p>
             <p
               className={`mt-1.5 font-mono text-xl font-bold sm:text-2xl ${
                 Number(stats.avgR) > 0
@@ -481,8 +760,10 @@ export default function DashboardClient({
               {Number(stats.avgR) > 0 ? `+${stats.avgR}R` : `${stats.avgR}R`}
             </p>
             <p className="mt-1 text-[11px] text-slate-500">
-              Long: {stats.directionStats.long.count} • Short:{" "}
-              {stats.directionStats.short.count}
+              Planned R:R{" "}
+              <span className="font-mono text-slate-300">
+                1:{stats.avgPlannedRR}
+              </span>
             </p>
           </div>
 
@@ -503,7 +784,73 @@ export default function DashboardClient({
               {formatINR(stats.todayPnl)}
             </p>
             <p className="mt-1 text-[11px] text-slate-400">
-              {stats.todayTradesCount} logged today • {stats.openCount} open
+              {stats.todayTradesCount} trades • Risk{" "}
+              <span className="font-mono text-rose-300">
+                {formatINR(stats.todayRiskUsed, false)}
+              </span>
+            </p>
+          </div>
+        </section>
+
+        {/* ROW 1.5: Risk & Target Efficiency Strip */}
+        <section className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
+          <div className="rounded-2xl border border-rose-500/20 bg-slate-900/60 p-3.5">
+            <p className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
+              Avg Risk / Trade
+            </p>
+            <p className="mt-1 font-mono text-base font-bold text-rose-300 sm:text-lg">
+              {formatINR(stats.avgRisk, false)}
+            </p>
+            <p className="mt-0.5 text-[11px] text-slate-500">
+              {stats.overRiskBreaches} over-risk breach(es)
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-emerald-500/20 bg-slate-900/60 p-3.5">
+            <p className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
+              Target Capture (Wins)
+            </p>
+            <p className="mt-1 font-mono text-base font-bold text-emerald-300 sm:text-lg">
+              {stats.avgTargetCapture}%
+            </p>
+            <p className="mt-0.5 text-[11px] text-slate-500">
+              Avg realized vs planned target
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-cyan-500/20 bg-slate-900/60 p-3.5">
+            <p className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
+              Return on Risk
+            </p>
+            <p
+              className={`mt-1 font-mono text-base font-bold sm:text-lg ${
+                stats.returnOnRiskPct >= 0
+                  ? "text-cyan-300"
+                  : "text-rose-400"
+              }`}
+            >
+              {stats.returnOnRiskPct >= 0
+                ? `+${stats.returnOnRiskPct}%`
+                : `${stats.returnOnRiskPct}%`}
+            </p>
+            <p className="mt-0.5 text-[11px] text-slate-500">
+              Net P&amp;L ÷ Total Risk Taken
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-amber-500/20 bg-slate-900/60 p-3.5">
+            <p className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
+              Open Risk / Target
+            </p>
+            <p className="mt-1 font-mono text-sm font-bold text-amber-300 sm:text-base">
+              {formatINR(stats.openRiskExposure, false)}{" "}
+              <span className="text-slate-500">/</span>{" "}
+              <span className="text-emerald-300">
+                {formatINR(stats.openTargetPotential, false)}
+              </span>
+            </p>
+            <p className="mt-0.5 text-[11px] text-slate-500">
+              Across {stats.openCount} active position(s)
             </p>
           </div>
         </section>
@@ -529,10 +876,10 @@ export default function DashboardClient({
             {stats.sortedMistakes.length === 0 ? (
               <div className="flex h-48 flex-col items-center justify-center rounded-xl border border-dashed border-slate-800 text-center">
                 <p className="text-sm font-medium text-emerald-400">
-                  100% Plan Adherence
+                  Plan Adherence Clean
                 </p>
                 <p className="mt-1 text-xs text-slate-500">
-                  No FOMO, moved SL, or revenge trades logged in this view.
+                  No FOMO, moved SL, or revenge trades logged in this period.
                 </p>
               </div>
             ) : (
@@ -627,7 +974,7 @@ export default function DashboardClient({
                   Playbook Strategy Performance
                 </h2>
                 <p className="text-xs text-slate-400">
-                  Net return, win rate &amp; cumulative R by strategy
+                  Net return, win rate, cumulative R &amp; planned R:R
                 </p>
               </div>
               <Link
@@ -640,13 +987,17 @@ export default function DashboardClient({
 
             {stats.sortedStrategies.length === 0 ? (
               <p className="py-8 text-center text-xs text-slate-500">
-                No closed trades recorded yet.
+                No closed trades recorded in this period.
               </p>
             ) : (
               <div className="space-y-3">
                 {stats.sortedStrategies.map((s) => {
                   const wr =
                     s.trades > 0 ? Math.round((s.wins / s.trades) * 100) : 0;
+                  const avgStratRR =
+                    s.rrSamples > 0
+                      ? (s.plannedRRSum / s.rrSamples).toFixed(1)
+                      : null;
                   return (
                     <div
                       key={s.name}
@@ -664,6 +1015,12 @@ export default function DashboardClient({
                                 ? `+${s.totalR.toFixed(1)}R`
                                 : `${s.totalR.toFixed(1)}R`}
                             </span>
+                            {avgStratRR ? (
+                              <span className="text-slate-400">
+                                {" "}
+                                • Plan 1:{avgStratRR}
+                              </span>
+                            ) : null}
                           </p>
                         </div>
                         <p
@@ -693,7 +1050,7 @@ export default function DashboardClient({
             <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
               <div className="mb-3">
                 <h2 className="text-base font-semibold text-white">
-                  Session Edge (Asian / London / NY)
+                  Session Edge (Forex / Gold / Nifty)
                 </h2>
                 <p className="text-xs text-slate-400">
                   Identify your highest-probability liquidity window
@@ -792,10 +1149,10 @@ export default function DashboardClient({
           <div className="mb-4 flex items-center justify-between">
             <div>
               <h2 className="text-base font-semibold text-white">
-                Recent Journal Entries
+                Journal Entries ({periodLabel})
               </h2>
               <p className="text-xs text-slate-400">
-                Latest setups ordered by entry time
+                Latest setups in selected period ordered by entry time
               </p>
             </div>
             <Link
@@ -808,7 +1165,7 @@ export default function DashboardClient({
 
           {filteredTrades.length === 0 ? (
             <p className="py-6 text-center text-xs text-slate-500">
-              No trades logged yet for this account mode.
+              No trades logged for {periodLabel} in this account mode.
             </p>
           ) : (
             <div className="space-y-2.5">
@@ -816,9 +1173,12 @@ export default function DashboardClient({
                 const isOpen =
                   t.status === "open" || t.outcome === "running";
                 const pnlVal = Number(t.net_pnl || 0);
+                const effectiveR = getEffectiveR(t);
                 const actualMistakes = (t.mistakes || []).filter(
                   (m) => m !== "none"
                 );
+                const riskVal = parseRisk(t);
+                const targetVal = parseTarget(t);
 
                 return (
                   <div
@@ -842,6 +1202,16 @@ export default function DashboardClient({
                         <span className="text-xs text-slate-400">
                           {t.lot_size} lots
                         </span>
+                        {riskVal > 0 && (
+                          <span className="rounded bg-rose-500/10 px-1.5 py-0.5 font-mono text-[10px] text-rose-300">
+                            Risk: {formatINR(riskVal, false)}
+                          </span>
+                        )}
+                        {targetVal > 0 && (
+                          <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
+                            Target: {formatINR(targetVal, false)}
+                          </span>
+                        )}
                         {t.session && (
                           <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
                             {SESSION_LABELS[t.session] || t.session}
@@ -880,8 +1250,8 @@ export default function DashboardClient({
                         {isOpen ? "OPEN" : formatINR(pnlVal)}
                       </p>
                       <p className="text-[11px] capitalize text-slate-500">
-                        {typeof t.r_multiple === "number" && !isOpen
-                          ? `${t.r_multiple >= 0 ? "+" : ""}${t.r_multiple}R • `
+                        {effectiveR !== null && !isOpen
+                          ? `${effectiveR >= 0 ? "+" : ""}${effectiveR}R • `
                           : ""}
                         {t.setup_grade?.replace("-", " ")}
                       </p>

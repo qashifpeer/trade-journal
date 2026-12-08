@@ -10,7 +10,7 @@ export const dynamic = 'force-dynamic'
 export default async function OpenTradesPage() {
   const [openTrades, strategies] = await Promise.all([
     writeClient.fetch<OpenTradeItem[]>(
-      `*[_type == "saved-trade" && status == "open"] | order(entry_time desc) {
+      `*[_type == "saved-trade" && status == "open"] | order(coalesce(entry_time, _createdAt) desc) {
         _id,
         account_type,
         symbol,
@@ -19,8 +19,8 @@ export default async function OpenTradesPage() {
         status,
         entry_time,
         exit_time,
-        stop_loss,
-        take_profit,
+        "risk_taken": coalesce(risk_taken, stop_loss),
+        "target": coalesce(target, take_profit),
         lot_size,
         net_pnl,
         r_multiple,
@@ -31,14 +31,18 @@ export default async function OpenTradesPage() {
         "strategy_id": strategy->_id,
         "strategy_name": strategy->strategy_name,
         "screenshot_url": chart_screenshot.asset->url
-      }`
+      }`,
+      {},
+      { cache: 'no-store' }
     ),
     writeClient.fetch<StrategyOption[]>(
       `*[_type == "strategy" && status in ["active", "backtesting"]] | order(strategy_name asc) {
         _id,
         strategy_name,
         status
-      }`
+      }`,
+      {},
+      { cache: 'no-store' }
     ),
   ])
 

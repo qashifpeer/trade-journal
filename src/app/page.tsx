@@ -14,6 +14,8 @@ const DASHBOARD_QUERY = `{
     "status": lower(coalesce(status, "closed")),
     "entry_time": coalesce(entry_time, _createdAt),
     exit_time,
+    "risk_taken": coalesce(risk_taken, stop_loss, 0),
+    "target": coalesce(target, take_profit, 0),
     "lot_size": coalesce(lot_size, 0),
     "net_pnl": coalesce(net_pnl, 0),
     r_multiple,
@@ -26,7 +28,7 @@ const DASHBOARD_QUERY = `{
   },
   "strategies": *[_type == "strategy"] {
     _id,
-    strategy_id,
+    "strategy_id": coalesce(strategy_id.current, strategy_id, ""),
     strategy_name,
     status
   }
