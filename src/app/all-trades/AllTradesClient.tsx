@@ -1,6 +1,13 @@
 "use client";
 
-import { useActionState, useState, useMemo, useTransition } from "react";
+import {
+  useActionState,
+  useState,
+  useMemo,
+  useTransition,
+  useEffect,
+} from "react";
+import { usePathname } from "next/navigation";
 import {
   updateTradeAction,
   deleteTradeAction,
@@ -22,7 +29,9 @@ export type TradeRecord = {
   status: "open" | "closed" | "breakeven";
   entry_time?: string;
   exit_time?: string;
-  stop_loss: number;
+  risk_taken?: number;
+  target?: number;
+  stop_loss?: number;
   take_profit?: number;
   lot_size: number;
   net_pnl?: number;
@@ -51,6 +60,13 @@ const MISTAKE_OPTIONS = [
   { label: "Over Trading", value: "over-trading" },
 ];
 
+function toISTYYYYMMDD(isoString?: string): string {
+  if (!isoString) return "";
+  const d = new Date(isoString);
+  if (isNaN(d.getTime())) return "";
+  return d.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+}
+
 function formatToDDMMYYYY(isoString?: string, fallbackToNow = false): string {
   const date = isoString
     ? new Date(isoString)
@@ -58,12 +74,20 @@ function formatToDDMMYYYY(isoString?: string, fallbackToNow = false): string {
       ? new Date()
       : null;
   if (!date || isNaN(date.getTime())) return "";
-  const dd = String(date.getDate()).padStart(2, "0");
-  const mm = String(date.getMonth() + 1).padStart(2, "0");
-  const yyyy = String(date.getFullYear());
-  const hh = String(date.getHours()).padStart(2, "0");
-  const min = String(date.getMinutes()).padStart(2, "0");
-  return `${dd}-${mm}-${yyyy} ${hh}:${min}`;
+
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Kolkata",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(date);
+
+  const get = (type: string) =>
+    parts.find((p) => p.type === type)?.value || "";
+  return `${get("day")}-${get("month")}-${get("year")} ${get("hour")}:${get("minute")}`;
 }
 
 export default function AllTradesClient({
@@ -73,6 +97,8 @@ export default function AllTradesClient({
   initialTrades: TradeRecord[];
   strategies: StrategyOption[];
 }) {
+  const pathname = usePathname();
+
   // Top Filter States
   const [modeFilter, setModeFilter] = useState<"all" | "real" | "paper">("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -101,8 +127,8 @@ export default function AllTradesClient({
   );
   const [entryTime, setEntryTime] = useState("");
   const [exitTime, setExitTime] = useState("");
-  const [stopLoss, setStopLoss] = useState("");
-  const [takeProfit, setTakeProfit] = useState("");
+  const [riskTaken, setRiskTaken] = useState("");
+  const [target, setTarget] = useState("");
   const [lotSize, setLotSize] = useState("");
   const [netPnl, setNetPnl] = useState("");
   const [rMultiple, setRMultiple] = useState("");
@@ -115,6 +141,23 @@ export default function AllTradesClient({
   const [selectedMistakes, setSelectedMistakes] = useState<string[]>(["none"]);
   const [fileName, setFileName] = useState("");
   const [notes, setNotes] = useState("");
+
+  // Close modal when route changes or user taps the same nav link again
+  useEffect(() => {
+    setSelectedTrade(null);
+    setConfirmDelete(false);
+  }, [pathname]);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setSelectedTrade(null);
+        setConfirmDelete(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
 
   const hasActiveFilters =
     modeFilter !== "all" ||
@@ -169,11 +212,11 @@ export default function AllTradesClient({
         if (!matchSymbol && !matchNotes && !matchStrategy) return false;
       }
       if (dateFrom && trade.entry_time) {
-        const entryDay = new Date(trade.entry_time).toISOString().slice(0, 10);
+        const entryDay = toISTYYYYMMDD(trade.entry_time);
         if (entryDay < dateFrom) return false;
       }
       if (dateTo && trade.entry_time) {
-        const entryDay = new Date(trade.entry_time).toISOString().slice(0, 10);
+        const entryDay = toISTYYYYMMDD(trade.entry_time);
         if (entryDay > dateTo) return false;
       }
       return true;
@@ -223,12 +266,14 @@ export default function AllTradesClient({
     setDirection(trade.direction || "long");
     setSession(trade.session || "london");
     setStatus(trade.status || "closed");
-    setEntryTime(formatToDDMMYYYY(trade.entry_time, true));
+    setEntryTime(formatToDDMMYYYY(trade.entry_time, false));
     setExitTime(formatToDDMMYYYY(trade.exit_time, false));
-    setStopLoss(trade.stop_loss !== undefined ? String(trade.stop_loss) : "");
-    setTakeProfit(
-      trade.take_profit !== undefined ? String(trade.take_profit) : "",
-    );
+
+    const resolvedRisk = trade.risk_taken ?? trade.stop_loss;
+    const resolvedTarget = trade.target ?? trade.take_profit;
+    setRiskTaken(resolvedRisk !== undefined ? String(resolvedRisk) : "");
+    setTarget(resolvedTarget !== undefined ? String(resolvedTarget) : "");
+
     setLotSize(trade.lot_size !== undefined ? String(trade.lot_size) : "");
     setNetPnl(trade.net_pnl !== undefined ? String(trade.net_pnl) : "");
     setRMultiple(
@@ -520,7 +565,7 @@ export default function AllTradesClient({
 
         <div className="rounded-2xl border border-slate-800/90 bg-[#0c1019]/90 p-3">
           <div className="font-mono text-[10px] uppercase text-slate-400">
-            Net P&L
+            Net P&amp;L
           </div>
           <div
             className={`font-mono text-base sm:text-xl font-bold mt-0.5 ${
@@ -654,8 +699,17 @@ export default function AllTradesClient({
 
       {/* SLIDE-OVER / MODAL EDITOR FOR SELECTED TRADE */}
       {selectedTrade && (
-        <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-black/80 backdrop-blur-sm p-0 sm:p-4">
-          <div className="relative w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-t-3xl sm:rounded-2xl border border-cyan-500/40 bg-[#0a0e17] p-4 sm:p-6 shadow-[0_0_50px_rgba(6,182,212,0.2)]">
+        <div
+          onClick={() => {
+            setSelectedTrade(null);
+            setConfirmDelete(false);
+          }}
+          className="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-black/80 backdrop-blur-sm p-0 sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-t-3xl sm:rounded-2xl border border-cyan-500/40 bg-[#0a0e17] p-4 sm:p-6 shadow-[0_0_50px_rgba(6,182,212,0.2)]"
+          >
             {/* Modal Sticky Top Header */}
             <div className="sticky top-0 z-10 -mx-4 -mt-4 mb-5 flex items-center justify-between border-b border-slate-800 bg-[#0a0e17]/95 backdrop-blur-md px-4 py-3.5 sm:-mx-6 sm:-mt-6 sm:px-6">
               <div>
@@ -669,7 +723,10 @@ export default function AllTradesClient({
               </div>
               <button
                 type="button"
-                onClick={() => setSelectedTrade(null)}
+                onClick={() => {
+                  setSelectedTrade(null);
+                  setConfirmDelete(false);
+                }}
                 className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 font-mono text-xs text-slate-300 hover:border-cyan-400 hover:text-cyan-300 cursor-pointer"
               >
                 Close ✕
@@ -838,35 +895,35 @@ export default function AllTradesClient({
                 </div>
               </div>
 
-              {/* Stop Loss & Take Profit */}
+              {/* Risk Taken & Target */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[11px] font-mono uppercase tracking-wider text-rose-400 mb-1.5">
-                    Stop Loss
+                    Risk Taken (₹)
                   </label>
                   <input
-                    name="stop_loss"
+                    name="risk_taken"
                     type="number"
                     step="any"
                     inputMode="decimal"
                     required
-                    value={stopLoss}
-                    onChange={(e) => setStopLoss(e.target.value)}
+                    value={riskTaken}
+                    onChange={(e) => setRiskTaken(e.target.value)}
                     className="min-h-[44px] w-full rounded-xl border border-rose-500/30 bg-[#080b11] px-3 py-2 font-mono text-sm text-rose-200 outline-none focus:border-rose-400"
                   />
                 </div>
 
                 <div>
                   <label className="block text-[11px] font-mono uppercase tracking-wider text-emerald-400 mb-1.5">
-                    Take Profit
+                    Target (₹)
                   </label>
                   <input
-                    name="take_profit"
+                    name="target"
                     type="number"
                     step="any"
                     inputMode="decimal"
-                    value={takeProfit}
-                    onChange={(e) => setTakeProfit(e.target.value)}
+                    value={target}
+                    onChange={(e) => setTarget(e.target.value)}
                     className="min-h-[44px] w-full rounded-xl border border-emerald-500/30 bg-[#080b11] px-3 py-2 font-mono text-sm text-emerald-200 outline-none focus:border-emerald-400"
                   />
                 </div>
@@ -956,7 +1013,7 @@ export default function AllTradesClient({
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-[11px] font-mono uppercase tracking-wider text-slate-400 mb-1.5">
-                      Net P&L (₹)
+                      Net P&amp;L (₹)
                     </label>
                     <input
                       name="net_pnl"
@@ -1094,7 +1151,7 @@ export default function AllTradesClient({
               {/* Notes */}
               <div>
                 <label className="block text-[11px] font-mono uppercase tracking-wider text-slate-400 mb-1.5">
-                  Notes & Reflections
+                  Notes &amp; Reflections
                 </label>
                 <textarea
                   name="notes"
